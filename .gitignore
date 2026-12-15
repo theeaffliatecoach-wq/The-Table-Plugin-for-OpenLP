@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+database/thetable.sqlite
+database/thetable.sqlite-wal
+database/thetable.sqlite-shm
+database/thetable.sqlite-journal
