@@ -690,6 +690,7 @@ function Test-StagedPluginPackage {
         "lib\mediaitem.py"
         "lib\normalization.py"
         "lib\search.py"
+        "lib\search_mode.py"
         "lib\source.py"
         "lib\virtual_library.py"
     )
@@ -766,6 +767,16 @@ function Deploy-TheTablePlugin {
     try {
         New-Item -ItemType Directory -Path $stagingRoot -ErrorAction Stop | Out-Null
         Copy-Item -LiteralPath $SourcePlugin -Destination $stagedPlugin -Recurse -ErrorAction Stop
+        Get-ChildItem -LiteralPath $stagedPlugin -Recurse -Force -File |
+            Where-Object {
+                $_.Extension -eq ".pyc" -or $_.Name -like "*.bak"
+            } |
+            Remove-Item -Force -ErrorAction Stop
+
+        Get-ChildItem -LiteralPath $stagedPlugin -Recurse -Force -Directory |
+            Where-Object { $_.Name -eq "__pycache__" } |
+            Sort-Object { $_.FullName.Length } -Descending |
+            Remove-Item -Recurse -Force -ErrorAction Stop
 
         if (-not (Test-StagedPluginPackage -PluginRoot $stagedPlugin)) {
             throw "Copied plugin package failed validation."

@@ -4,7 +4,7 @@
 
 from dataclasses import dataclass
 
-from openlp.core.common.enum import CustomSearch
+from contrib.plugins.thetable.lib.search_mode import TheTableSearchMode
 from typing import Optional, Tuple
 
 from contrib.plugins.thetable.lib.normalization import normalize_text
@@ -245,14 +245,14 @@ class TheTableSearch:
             self._build_title_condition(terms)
         )
 
-        if mode == CustomSearch.Titles:
+        if mode == TheTableSearchMode.Titles:
             metadata_condition = title_condition
             metadata_parameters = list(title_parameters)
             candidate_source = 'SELECT id FROM metadata_matches'
             rank_expression = '0'
             match_type_expression = "'title'"
             include_slides = False
-        elif mode == CustomSearch.Themes:
+        elif mode == TheTableSearchMode.Themes:
             metadata_condition = ' AND '.join(
                 'instr(d.normalized_theme, ?) > 0'
                 for _ in terms
@@ -262,7 +262,7 @@ class TheTableSearch:
             rank_expression = '0'
             match_type_expression = "'theme'"
             include_slides = False
-        elif mode == CustomSearch.Slides:
+        elif mode == TheTableSearchMode.Slides:
             metadata_condition = '0'
             metadata_parameters = []
             candidate_source = 'SELECT document_id AS id FROM slide_matches'
@@ -511,13 +511,13 @@ class TheTableSearch:
         mode=None
     ):
         """Count matching documents and source stages without pagination."""
-        if mode == CustomSearch.Titles:
+        if mode == TheTableSearchMode.Titles:
             metadata_condition, metadata_parameters = (
                 self._build_title_condition(terms)
             )
             candidate_source = "SELECT id FROM metadata_matches"
             include_slides = False
-        elif mode == CustomSearch.Themes:
+        elif mode == TheTableSearchMode.Themes:
             metadata_condition = " AND ".join(
                 "instr(d.normalized_theme, ?) > 0"
                 for _ in terms
@@ -525,7 +525,7 @@ class TheTableSearch:
             metadata_parameters = list(terms)
             candidate_source = "SELECT id FROM metadata_matches"
             include_slides = False
-        elif mode == CustomSearch.Slides:
+        elif mode == TheTableSearchMode.Slides:
             metadata_condition = "0"
             metadata_parameters = []
             candidate_source = (
@@ -695,11 +695,11 @@ class TheTableSearch:
 
         if mode is not None:
             if isinstance(mode, bool) or not isinstance(mode, int):
-                raise TypeError('mode must be a CustomSearch value or None')
+                raise TypeError('mode must be a TheTableSearchMode value or None')
             if mode not in (
-                CustomSearch.Titles,
-                CustomSearch.Themes,
-                CustomSearch.Slides
+                TheTableSearchMode.Titles,
+                TheTableSearchMode.Themes,
+                TheTableSearchMode.Slides
             ):
                 raise ValueError('Unsupported search mode')
 
@@ -765,7 +765,7 @@ class TheTableSearch:
                     document_ids,
                     terms
                 )
-                if mode in (None, CustomSearch.Slides)
+                if mode in (None, TheTableSearchMode.Slides)
                 else {}
             )
 
@@ -795,10 +795,10 @@ class TheTableSearch:
                             if mode is None
                             else (
                                 ('title',)
-                                if mode == CustomSearch.Titles
+                                if mode == TheTableSearchMode.Titles
                                 else (
                                     ('theme',)
-                                    if mode == CustomSearch.Themes
+                                    if mode == TheTableSearchMode.Themes
                                     else ()
                                 )
                             )

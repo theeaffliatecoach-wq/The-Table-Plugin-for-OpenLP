@@ -3,6 +3,7 @@
 
 from types import SimpleNamespace
 
+from lxml import etree
 import pytest
 from sqlalchemy import Column, Integer, Unicode, UnicodeText, create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
@@ -132,6 +133,33 @@ def test_get_all_documents_returns_stable_id_order(source_record):
 
     assert [item.source_custom_slide_id for item in documents] == [4, 12]
 
+def test_extract_document_accepts_lxml_attribute_mapping(source_record):
+    """OpenLP 3.1.7 returns lxml attribute mappings, not dictionaries."""
+    attributes = etree.Element(
+        'verse',
+        label='Opening',
+        type='verse'
+    ).attrib
+
+    class LxmlXML:
+        def __init__(self, xml):
+            pass
+
+        def get_verses(self):
+            return [[attributes, 'Opening content']]
+
+    source = CustomSlideSource(
+        FakeSourceManager({12: source_record}),
+        custom_slide_class=SimpleNamespace,
+        xml_parser=LxmlXML
+    )
+
+    document = source.get_document(12)
+
+    assert len(document.slides) == 1
+    assert document.slides[0].label == 'Opening'
+    assert document.slides[0].verse_type == 'verse'
+    assert document.slides[0].content == 'Opening content'
 
 def test_extract_document_rejects_invalid_parser_output(source_record):
     """Malformed parser output must not silently enter the search index."""
@@ -169,6 +197,15 @@ class FingerprintRecord(FingerprintBase):
     reference = Column(Unicode(255))
     credits = Column(UnicodeText)
 
+class LegacyFingerprintRecord(FingerprintBase):
+    """Runtime model without newer optional Custom Slide columns."""
+
+    __tablename__ = 'legacy_fingerprint_record'
+
+    id = Column(Integer, primary_key=True)
+    title = Column(Unicode(255))
+    text = Column(UnicodeText)
+    theme_name = Column(Unicode(128))
 
 def test_fingerprint_is_stable_and_detects_source_changes(tmp_path):
     """Fingerprinting is deterministic and detects changes to source data."""
@@ -221,3 +258,59 @@ def test_fingerprint_is_stable_and_detects_source_changes(tmp_path):
     finally:
         session.close()
         engine.dispose()
+
+def test_fingerprint_supports_models_without_optional_columns(tmp_path):
+    """Fingerprinting works when runtime models omit optional columns."""
+    database_path = tmp_path / 'legacy_fingerprint_test.sqlite'
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    LegacyFingerprintRecord.__table__.create(engine)
+    session = sessionmaker(bind=engine)()
+
+    try:
+        session.add(
+            LegacyFingerprintRecord(
+                id=12,
+                title='Legacy document',
+                text='<custom><verse>Content</verse></custom>',
+                theme_name='General'
+            )
+        )
+        session.commit()
+
+        source = CustomSlideSource(
+            SimpleNamespace(session=session),
+            custom_slide_class=LegacyFingerprintRecord
+        )
+
+        first = source.fingerprint()
+        second = source.fingerprint()
+
+        assert first == second
+        assert len(first) == 64
+    finally:
+        session.close()
+        engine.dispose()
+
+def test_extract_document_handles_missing_optional_metadata():
+    """Missing optional Custom Slide metadata must not prevent extraction."""
+
+    class MinimalCustomSlide:
+        id = 12
+        title = 'Minimal document'
+        text = '<custom><verse>Opening content</verse></custom>'
+        theme_name = 'Worship'
+
+    source = CustomSlideSource(
+        SimpleNamespace(),
+        custom_slide_class=MinimalCustomSlide,
+        xml_parser=FakeCustomXML
+    )
+
+    document = source.extract_document(MinimalCustomSlide())
+
+    assert document.title == 'Minimal document'
+    assert document.theme_name == 'Worship'
+    assert document.category == ''
+    assert document.reference == ''
+    assert document.credits == ''
+    assert len(document.slides) == 3

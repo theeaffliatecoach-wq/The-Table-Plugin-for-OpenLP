@@ -109,16 +109,27 @@ class CustomSlideSource:
         and no Custom search-index tables are accessed.
         """
         model = self.custom_slide_class
-        query = select(
-            model.id,
-            model.title,
-            model.text,
-            model.theme_name,
-            model.category,
-            model.reference,
-            model.credits
-        ).order_by(model.id)
+        available = {
+            column.key: getattr(model, column.key)
+            for column in model.__table__.columns
+        }
 
+        field_names = (
+            'id',
+            'title',
+            'text',
+            'theme_name',
+            'category',
+            'reference',
+            'credits'
+        )
+        columns = [
+            available[name]
+            for name in field_names
+            if name in available
+        ]
+
+        query = select(*columns).order_by(available['id'])
         rows = self.source_manager.session.execute(query).all()
         digest = hashlib.sha256()
 
@@ -154,7 +165,7 @@ class CustomSlideSource:
 
             attributes, content = verse
 
-            if not isinstance(attributes, dict):
+            if not callable(getattr(attributes, 'get', None)):
                 raise ValueError(
                     f'Invalid attributes for Custom Slide stage {slide_number}'
                 )
@@ -171,10 +182,10 @@ class CustomSlideSource:
 
         return CustomSlideDocument(
             source_custom_slide_id=custom_slide.id,
-            title=str(custom_slide.title or ''),
-            theme_name=str(custom_slide.theme_name or ''),
-            category=str(custom_slide.category or ''),
-            reference=str(custom_slide.reference or ''),
-            credits=str(custom_slide.credits or ''),
+            title=str(getattr(custom_slide, 'title', '') or ''),
+            theme_name=str(getattr(custom_slide, 'theme_name', '') or ''),
+            category=str(getattr(custom_slide, 'category', '') or ''),
+            reference=str(getattr(custom_slide, 'reference', '') or ''),
+            credits=str(getattr(custom_slide, 'credits', '') or ''),
             slides=tuple(slides)
         )

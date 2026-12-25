@@ -28,10 +28,6 @@ class FakeListWidgetItem:
 class FakeCustomMediaItem:
     """Minimal Custom media item for result-mapping tests."""
 
-    SEARCH_INDEX_ID_ROLE = 101
-    SEARCH_SLIDE_NUMBER_ROLE = 102
-    SEARCH_QUERY_ROLE = 103
-
     def __init__(self, manager):
         self.plugin = SimpleNamespace(db_manager=manager)
 
@@ -51,17 +47,23 @@ def test_build_custom_search_item_preserves_full_document_for_matching_paragraph
         FakeListWidgetItem
     )
 
-    custom_index = SimpleNamespace(
-        id=700,
-        custom_slide_id=42,
-        slide_number=3
-    )
     manager = MagicMock()
-    manager.get_object_filtered.return_value = custom_index
+    manager.get_object.return_value = SimpleNamespace(
+        text=(
+            '<song version="1.0"><lyrics language="en">'
+            '<verse type="custom" label="1">First paragraph</verse>'
+            '<verse type="custom" label="2">Second paragraph</verse>'
+            '<verse type="custom" label="3">Matching paragraph</verse>'
+            '</lyrics></song>'
+        )
+    )
     custom_media_item = FakeCustomMediaItem(manager)
 
     result = make_result([
-        SimpleNamespace(source_slide_number=3)
+        SimpleNamespace(
+            source_slide_number=3,
+            content="Matching paragraph"
+        )
     ])
 
     item, slide_number = TheTableMediaItem._build_custom_search_item(
@@ -69,11 +71,10 @@ def test_build_custom_search_item_preserves_full_document_for_matching_paragraph
     )
 
     assert slide_number == 3
-    assert item.data(custom_media_item.SEARCH_INDEX_ID_ROLE) is None
-    assert item.data(custom_media_item.SEARCH_SLIDE_NUMBER_ROLE) == 3
-    assert item.data(custom_media_item.SEARCH_QUERY_ROLE) == "matching phrase"
-    assert item.data(int(mediaitem_module.QtCore.Qt.ItemDataRole.UserRole)) == 42
-    manager.get_object_filtered.assert_called_once()
+    assert item.data(
+        int(mediaitem_module.QtCore.Qt.ItemDataRole.UserRole)
+    ) == 42
+    manager.get_object.assert_called_once()
 
 
 def test_build_custom_search_item_metadata_result_uses_full_document(monkeypatch):
@@ -91,12 +92,11 @@ def test_build_custom_search_item_metadata_result_uses_full_document(monkeypatch
         None, result, custom_media_item, "document title"
     )
 
-    assert item.data(int(mediaitem_module.QtCore.Qt.ItemDataRole.UserRole)) == 42
-    assert item.data(custom_media_item.SEARCH_QUERY_ROLE) == "document title"
-    assert item.data(custom_media_item.SEARCH_INDEX_ID_ROLE) is None
-    assert item.data(custom_media_item.SEARCH_SLIDE_NUMBER_ROLE) is None
+    assert item.data(
+        int(mediaitem_module.QtCore.Qt.ItemDataRole.UserRole)
+    ) == 42
     assert slide_number is None
-    manager.get_object_filtered.assert_not_called()
+    manager.get_object.assert_not_called()
 
 
 def test_build_custom_search_item_rejects_stale_source_index(monkeypatch):
@@ -107,10 +107,13 @@ def test_build_custom_search_item_rejects_stale_source_index(monkeypatch):
     )
 
     manager = MagicMock()
-    manager.get_object_filtered.return_value = None
+    manager.get_object.return_value = None
     custom_media_item = FakeCustomMediaItem(manager)
     result = make_result([
-        SimpleNamespace(source_slide_number=3)
+        SimpleNamespace(
+            source_slide_number=3,
+            content="Matching paragraph"
+        )
     ])
 
     item, slide_number = TheTableMediaItem._build_custom_search_item(
@@ -119,6 +122,40 @@ def test_build_custom_search_item_rejects_stale_source_index(monkeypatch):
 
     assert item is None
     assert slide_number is None
+
+
+def test_build_custom_search_item_rejects_changed_source_content(monkeypatch):
+    monkeypatch.setattr(
+        mediaitem_module.QtWidgets,
+        "QListWidgetItem",
+        FakeListWidgetItem
+    )
+
+    manager = MagicMock()
+    manager.get_object.return_value = SimpleNamespace(
+        text=(
+            '<song version="1.0"><lyrics language="en">'
+            '<verse type="custom" label="1">First paragraph</verse>'
+            '<verse type="custom" label="2">Second paragraph</verse>'
+            '<verse type="custom" label="3">Updated paragraph</verse>'
+            '</lyrics></song>'
+        )
+    )
+    custom_media_item = FakeCustomMediaItem(manager)
+    result = make_result([
+        SimpleNamespace(
+            source_slide_number=3,
+            content="Matching paragraph"
+        )
+    ])
+
+    item, slide_number = TheTableMediaItem._build_custom_search_item(
+        None, result, custom_media_item, "matching phrase"
+    )
+
+    assert item is None
+    assert slide_number is None
+    manager.get_object.assert_called_once()
 
 
 def test_preview_selects_matching_custom_rendered_row(monkeypatch):
@@ -132,10 +169,11 @@ def test_preview_selects_matching_custom_rendered_row(monkeypatch):
     synthetic_item = FakeListWidgetItem("Test Custom Slide")
     service_item = SimpleNamespace(from_plugin=False)
 
+    row_mapper = MagicMock(return_value=2)
+
     preview_controller = MagicMock()
     custom_media_item = MagicMock()
     custom_media_item.build_service_item.return_value = service_item
-    custom_media_item._get_preview_row_for_search_result.return_value = 2
     custom_media_item.preview_controller = preview_controller
 
     registry = MagicMock()
@@ -153,7 +191,8 @@ def test_preview_selects_matching_custom_rendered_row(monkeypatch):
         _build_custom_search_item=lambda result, custom, query: (
             synthetic_item, 3
         ),
-        _install_search_highlighter=lambda display, callback: callback(),
+        _get_preview_row_for_search_result=row_mapper,
+        _install_search_highlighter=lambda display, query, callback: callback(),
         _show_preview_item=TheTableMediaItem._show_preview_item
     )
 
@@ -162,7 +201,7 @@ def test_preview_selects_matching_custom_rendered_row(monkeypatch):
     custom_media_item.build_service_item.assert_called_once_with(
         item=synthetic_item
     )
-    custom_media_item._get_preview_row_for_search_result.assert_called_once_with(
+    row_mapper.assert_called_once_with(
         service_item, 3, "matching phrase"
     )
     preview_controller.add_service_manager_item.assert_called_once_with(
@@ -190,12 +229,16 @@ def test_install_search_highlighter_waits_for_javascript_callback():
         webview=SimpleNamespace(page=lambda: page)
     )
 
-    TheTableMediaItem._install_search_highlighter(preview_display, callback)
+    TheTableMediaItem._install_search_highlighter(
+        preview_display, "grace and truth", callback
+    )
 
     assert callback.call_count == 0
     assert len(javascript_callbacks) == 1
     script, finished = javascript_callbacks[0]
     assert "window.TheTableSearchHighlight" in script
+    assert '.setQuery("grace and truth")' in script
+    assert script.index(".install()") < script.index(".setQuery(")
 
     finished(True)
 
@@ -211,7 +254,9 @@ def test_install_search_highlighter_continues_if_injection_fails():
         webview=SimpleNamespace(page=lambda: page)
     )
 
-    TheTableMediaItem._install_search_highlighter(preview_display, callback)
+    TheTableMediaItem._install_search_highlighter(
+        preview_display, "grace and truth", callback
+    )
 
     callback.assert_called_once_with()
 
@@ -230,7 +275,9 @@ def test_install_search_highlighter_continues_if_script_is_missing(monkeypatch):
 
     preview_display = SimpleNamespace()
 
-    TheTableMediaItem._install_search_highlighter(preview_display, callback)
+    TheTableMediaItem._install_search_highlighter(
+        preview_display, "grace and truth", callback
+    )
 
     callback.assert_called_once_with()
 
@@ -301,12 +348,12 @@ def test_initialise_configures_search_modes_and_loads_library(monkeypatch):
         item[0] for item in search_edit.set_search_types.call_args.args[0]
     ]
     assert configured_modes == [
-        mediaitem_module.CustomSearch.Titles,
-        mediaitem_module.CustomSearch.Themes,
-        mediaitem_module.CustomSearch.Slides
+        mediaitem_module.TheTableSearchMode.Titles,
+        mediaitem_module.TheTableSearchMode.Themes,
+        mediaitem_module.TheTableSearchMode.Slides
     ]
     search_edit.set_current_search_type.assert_called_once_with(
-        mediaitem_module.CustomSearch.Titles
+        mediaitem_module.TheTableSearchMode.Titles
     )
     assert fake_self._initialising_search_types is False
     load_library.assert_called_once_with()
@@ -445,7 +492,7 @@ def test_populate_results_renders_matching_stage_locations(monkeypatch):
     TheTableMediaItem._populate_results(
         fake_self,
         [result],
-        mode=mediaitem_module.CustomSearch.Slides
+        mode=mediaitem_module.TheTableSearchMode.Slides
     )
 
     assert list_view.count() == 2
@@ -479,7 +526,7 @@ def test_search_updates_result_count_and_populates_results():
     populate = MagicMock()
     search_edit = SimpleNamespace(
         text=lambda: "grace",
-        current_search_type=lambda: mediaitem_module.CustomSearch.Slides
+        current_search_type=lambda: mediaitem_module.TheTableSearchMode.Slides
     )
     fake_self = SimpleNamespace(
         _initialising_search_types=False,
@@ -495,7 +542,7 @@ def test_search_updates_result_count_and_populates_results():
         "grace",
         limit=50,
         offset=0,
-        mode=mediaitem_module.CustomSearch.Slides
+        mode=mediaitem_module.TheTableSearchMode.Slides
     )
     label.setText.assert_called_once_with(
         '5 matching stages across 2 documents for "grace"'
@@ -503,7 +550,7 @@ def test_search_updates_result_count_and_populates_results():
     label.show.assert_called_once_with()
     populate.assert_called_once_with(
         results,
-        mode=mediaitem_module.CustomSearch.Slides
+        mode=mediaitem_module.TheTableSearchMode.Slides
     )
 
 
@@ -537,7 +584,6 @@ def test_preview_uses_the_selected_matching_stage(monkeypatch):
     preview_controller = MagicMock()
     custom_media_item = MagicMock()
     custom_media_item.build_service_item.return_value = service_item
-    custom_media_item._get_preview_row_for_search_result.return_value = 2
     custom_media_item.preview_controller = preview_controller
 
     registry = MagicMock()
@@ -549,12 +595,14 @@ def test_preview_uses_the_selected_matching_stage(monkeypatch):
     )
 
     build_item = MagicMock(return_value=(synthetic_item, 29))
+    row_mapper = MagicMock(return_value=2)
     fake_self = SimpleNamespace(
         RESULT_ROLE=TheTableMediaItem.RESULT_ROLE,
         list_view=SimpleNamespace(currentItem=lambda: current_item),
         search_text_edit=SimpleNamespace(text=lambda: "matching phrase"),
         _build_custom_search_item=build_item,
-        _install_search_highlighter=lambda display, callback: callback(),
+        _install_search_highlighter=lambda display, query, callback: callback(),
+        _get_preview_row_for_search_result=row_mapper,
         _show_preview_item=TheTableMediaItem._show_preview_item
     )
 
@@ -569,9 +617,30 @@ def test_preview_uses_the_selected_matching_stage(monkeypatch):
     custom_media_item.build_service_item.assert_called_once_with(
         item=synthetic_item
     )
-    custom_media_item._get_preview_row_for_search_result.assert_called_once_with(
+    row_mapper.assert_called_once_with(
         service_item, 29, "matching phrase"
     )
     preview_controller.add_service_manager_item.assert_called_once_with(
         service_item, 2
+    )
+
+
+def test_qt_modules_are_imported_from_openlp_host():
+    """The Table must use the Qt binding selected by the OpenLP host."""
+    from openlp.core.lib import mediamanageritem as host_media_manager
+
+    assert mediaitem_module.QtCore is host_media_manager.QtCore
+    assert mediaitem_module.QtWidgets is host_media_manager.QtWidgets
+    assert mediaitem_module.QtSlot is (
+        getattr(host_media_manager.QtCore, 'Slot', None)
+        or getattr(host_media_manager.QtCore, 'pyqtSlot')
+    )
+    assert issubclass(
+        TheTableMediaItem,
+        host_media_manager.MediaManagerItem
+    )
+    assert (
+        TheTableMediaItem.staticMetaObject.indexOfSlot(
+            'on_search_text_button_clicked()'
+        ) >= 0
     )

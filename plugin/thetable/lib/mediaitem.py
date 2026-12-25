@@ -1,17 +1,22 @@
 # -*- coding: utf-8 -*-
 """Native OpenLP media-manager interface for The Table."""
 
+import json
 import logging
 from pathlib import Path
+import time
+import unicodedata
 
-from PySide6 import QtCore, QtWidgets
 
-from openlp.core.common.enum import CustomSearch
+from contrib.plugins.thetable.lib.search_mode import TheTableSearchMode
 from openlp.core.common.i18n import UiStrings, translate
 from openlp.core.common.registry import Registry
 from openlp.core.ui.icons import UiIcons
-from openlp.core.lib.mediamanageritem import MediaManagerItem
-from openlp.plugins.custom.lib.db import CustomSlideIndex
+from openlp.core.lib.mediamanageritem import MediaManagerItem, QtCore, QtWidgets
+
+QtSlot = getattr(QtCore, 'Slot', None) or getattr(QtCore, 'pyqtSlot')
+from openlp.plugins.custom.lib.db import CustomSlide
+from openlp.plugins.custom.lib.customxmlhandler import CustomXML
 
 
 log = logging.getLogger(__name__)
@@ -79,19 +84,19 @@ class TheTableMediaItem(MediaManagerItem):
         try:
             self.search_text_edit.set_search_types([
                 (
-                    CustomSearch.Titles,
+                    TheTableSearchMode.Titles,
                     UiIcons().search,
                     translate('SongsPlugin.MediaItem', 'Titles'),
                     translate('SongsPlugin.MediaItem', 'Search Titles...')
                 ),
                 (
-                    CustomSearch.Themes,
+                    TheTableSearchMode.Themes,
                     UiIcons().theme,
                     UiStrings().Themes,
                     UiStrings().SearchThemes
                 ),
                 (
-                    CustomSearch.Slides,
+                    TheTableSearchMode.Slides,
                     UiIcons().search,
                     translate('SongsPlugin.MediaItem', 'Slides'),
                     translate('SongsPlugin.MediaItem', 'Search Slides...')
@@ -99,19 +104,19 @@ class TheTableMediaItem(MediaManagerItem):
             ])
 
             if self.search_text_edit.current_search_type() not in (
-                CustomSearch.Titles,
-                CustomSearch.Themes,
-                CustomSearch.Slides
+                TheTableSearchMode.Titles,
+                TheTableSearchMode.Themes,
+                TheTableSearchMode.Slides
             ):
                 self.search_text_edit.set_current_search_type(
-                    CustomSearch.Titles
+                    TheTableSearchMode.Titles
                 )
         finally:
             self._initialising_search_types = False
 
         self._load_library()
 
-    @QtCore.Slot()
+    @QtSlot()
     def on_focus(self):
         """Show the complete document library when the tab gains focus."""
         if not self.search_text_edit.text().strip():
@@ -140,7 +145,7 @@ class TheTableMediaItem(MediaManagerItem):
         for result in results:
             matching_slides = (
                 result.matching_slides
-                if mode == CustomSearch.Slides
+                if mode == TheTableSearchMode.Slides
                 else ()
             )
             locations = matching_slides or (None,)
@@ -195,7 +200,7 @@ class TheTableMediaItem(MediaManagerItem):
                 item.setToolTip('\n'.join(tooltip_lines))
                 self.list_view.addItem(item)
 
-    @QtCore.Slot(bool)
+    @QtSlot()
     def on_search_text_button_clicked(self, checked=False):
         """Search the library using the selected search mode."""
         if getattr(self, '_initialising_search_types', False):
@@ -228,7 +233,7 @@ class TheTableMediaItem(MediaManagerItem):
             log.exception('The Table search failed.')
             return
 
-        if mode == CustomSearch.Slides:
+        if mode == TheTableSearchMode.Slides:
             count_text = (
                 '{} matching stages across {} documents for "{}"'
             ).format(slide_count, document_count, query)
@@ -242,7 +247,7 @@ class TheTableMediaItem(MediaManagerItem):
         self.search_result_count_label.show()
         self._populate_results(results, mode=mode)
 
-    @QtCore.Slot(str)
+    @QtSlot(str)
     def on_search_text_edit_changed(self, text):
         """Restore the complete document list when the search is cleared."""
         if not text.strip():
@@ -269,10 +274,6 @@ class TheTableMediaItem(MediaManagerItem):
             QtCore.Qt.ItemDataRole.UserRole,
             source_custom_slide_id
         )
-        item.setData(
-            custom_media_item.SEARCH_QUERY_ROLE,
-            query
-        )
 
         matching_slides = result.matching_slides
         if matching_slide is None:
@@ -283,44 +284,47 @@ class TheTableMediaItem(MediaManagerItem):
         source_slide_number = matching_slide.source_slide_number
 
         custom_manager = custom_media_item.plugin.db_manager
-        custom_index = custom_manager.get_object_filtered(
-            CustomSlideIndex,
-            CustomSlideIndex.custom_slide_id == source_custom_slide_id,
-            CustomSlideIndex.slide_number == source_slide_number
+        custom_slide = custom_manager.get_object(
+            CustomSlide,
+            source_custom_slide_id
         )
 
-        if custom_index is None:
+        if custom_slide is None:
             log.warning(
-                'No CustomSlideIndex exists for Custom Slide %s, '
-                'source slide number %s. The indexed result may be stale.',
+                'Custom Slide %s no longer exists. The indexed result is stale.',
+                source_custom_slide_id
+            )
+            return None, None
+
+        verses = CustomXML(custom_slide.text).get_verses()
+
+        if source_slide_number < 1 or source_slide_number > len(verses):
+            log.warning(
+                'Custom Slide %s has no slide at position %s. '
+                'The indexed result is stale.',
                 source_custom_slide_id,
                 source_slide_number
             )
             return None, None
 
-        if (
-            custom_index.custom_slide_id != source_custom_slide_id
-            or custom_index.slide_number != source_slide_number
-        ):
-            log.error(
-                'Custom slide index lookup returned an unexpected record '
-                'for Custom Slide %s, source slide number %s.',
+        source_content = str(verses[source_slide_number - 1][1] or '')
+        indexed_content = str(matching_slide.content or '')
+
+        if source_content != indexed_content:
+            log.warning(
+                'Custom Slide %s has changed at slide position %s. '
+                'The indexed result is stale.',
                 source_custom_slide_id,
                 source_slide_number
             )
             return None, None
-
-
-        item.setData(
-            custom_media_item.SEARCH_SLIDE_NUMBER_ROLE,
-            source_slide_number
-        )
 
         return item, source_slide_number
 
     @staticmethod
-    def _install_search_highlighter(preview_display, callback):
+    def _install_search_highlighter(preview_display, query, callback):
         """Install The Table's highlighter before rendering a search result."""
+        started = time.perf_counter()
         script_path = (
             Path(__file__).resolve().parents[1]
             / 'display'
@@ -339,7 +343,10 @@ class TheTableMediaItem(MediaManagerItem):
         script += (
             '\n;Boolean('
             'window.TheTableSearchHighlight '
-            '&& window.TheTableSearchHighlight.install());'
+            '&& window.TheTableSearchHighlight.install() '
+            '&& window.TheTableSearchHighlight.setQuery('
+            + json.dumps(query)
+            +'));'
         )
 
         completed = False
@@ -356,6 +363,10 @@ class TheTableMediaItem(MediaManagerItem):
                     'could not be confirmed in the Preview display.'
                 )
 
+            log.info(
+                'The Table Preview timing: custom highlighter %.3f s',
+                time.perf_counter() - started
+            )
             callback()
 
         try:
@@ -377,6 +388,7 @@ class TheTableMediaItem(MediaManagerItem):
         keep_focus
     ):
         """Display the prepared service item in the Preview controller."""
+        started = time.perf_counter()
         if target_row is None:
             preview_controller.add_service_item(service_item)
         else:
@@ -389,8 +401,12 @@ class TheTableMediaItem(MediaManagerItem):
 
         if not keep_focus:
             preview_controller.preview_widget.setFocus()
+        log.info(
+            'The Table Preview timing: controller handoff %.3f s',
+            time.perf_counter() - started
+        )
 
-    @QtCore.Slot()
+    @QtSlot()
     def on_preview_click(self, keep_focus=False):
         """Preview the Custom Slide represented by the selected result."""
         current_item = self.list_view.currentItem()
@@ -442,6 +458,7 @@ class TheTableMediaItem(MediaManagerItem):
             False
         )
 
+        build_started = time.perf_counter()
         try:
             service_item = custom_media_item.build_service_item(
                 item=custom_item
@@ -457,18 +474,20 @@ class TheTableMediaItem(MediaManagerItem):
                 'The Custom Media Item returned no Preview service item.'
             )
             return
+        log.info(
+            'The Table Preview timing: Custom build_service_item %.3f s',
+            time.perf_counter() - build_started
+        )
 
         service_item.from_plugin = True
 
         target_row = None
         if source_slide_number is not None:
             service_item._custom_search_query = query
-            target_row = (
-                custom_media_item._get_preview_row_for_search_result(
-                    service_item,
-                    source_slide_number,
-                    query
-                )
+            target_row = self._get_preview_row_for_search_result(
+                service_item,
+                source_slide_number,
+                query
             )
 
         preview_controller = custom_media_item.preview_controller
@@ -486,6 +505,7 @@ class TheTableMediaItem(MediaManagerItem):
         else:
             self._install_search_highlighter(
                 preview_controller.preview_display,
+                query,
                 show_preview
             )
 
@@ -502,3 +522,53 @@ class TheTableMediaItem(MediaManagerItem):
         raise NotImplementedError(
             'The Table uses the Custom Media Item presentation pipeline.'
         )
+
+    @staticmethod
+    def _normalize_preview_text(text):
+        """Normalize text using the Custom Slide search normalization rules."""
+        if not text:
+            return ''
+
+        text = unicodedata.normalize('NFKD', str(text))
+        text = ''.join(
+            character
+            for character in text
+            if not unicodedata.combining(character)
+        )
+        text = text.casefold()
+        text = ''.join(
+            character
+            if character.isalnum() or character.isspace()
+            else ' '
+            for character in text
+        )
+        return ' '.join(text.split())
+
+    @classmethod
+    def _get_preview_row_for_search_result(
+            cls, service_item, slide_number, search_text):
+        """Find the rendered Preview row for an indexed source slide."""
+        source_tag = str(slide_number)
+        normalized_query = cls._normalize_preview_text(search_text)
+        matching_rows = []
+
+        for row_number, display_slide in enumerate(
+                service_item.display_slides):
+            if str(display_slide.get('verse', '')) == source_tag:
+                matching_rows.append((row_number, display_slide))
+
+        for row_number, display_slide in matching_rows:
+            display_text = cls._normalize_preview_text(
+                display_slide.get('text', '')
+            )
+            if normalized_query and normalized_query in display_text:
+                return row_number
+
+        if matching_rows:
+            return matching_rows[0][0]
+
+        log.warning(
+            'Could not locate Preview row for source slide %s.',
+            slide_number
+        )
+        return None

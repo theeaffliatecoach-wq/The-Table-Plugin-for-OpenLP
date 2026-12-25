@@ -734,7 +734,7 @@ def test_list_documents_returns_all_hydrated_documents(search_environment):
 
 def test_titles_mode_searches_only_document_titles(search_environment):
     """Titles mode excludes theme, other metadata, and slide-only matches."""
-    from openlp.core.common.enum import CustomSearch
+    from contrib.plugins.thetable.lib.search_mode import TheTableSearchMode
 
     manager, search, fts = search_environment
 
@@ -754,7 +754,7 @@ def test_titles_mode_searches_only_document_titles(search_environment):
         slides=({"content": "Amazing slide"},)
     )
 
-    results = search.search("amazing", mode=CustomSearch.Titles)
+    results = search.search("amazing", mode=TheTableSearchMode.Titles)
 
     assert [result.source_custom_slide_id for result in results] == [1301]
     assert results[0].matched_fields == ("title",)
@@ -763,7 +763,7 @@ def test_titles_mode_searches_only_document_titles(search_environment):
 
 def test_themes_mode_searches_only_theme_metadata(search_environment):
     """Themes mode excludes title and slide-only matches."""
-    from openlp.core.common.enum import CustomSearch
+    from contrib.plugins.thetable.lib.search_mode import TheTableSearchMode
 
     manager, search, fts = search_environment
 
@@ -783,7 +783,7 @@ def test_themes_mode_searches_only_theme_metadata(search_environment):
         slides=({"content": "Amazing slide"},)
     )
 
-    results = search.search("amazing", mode=CustomSearch.Themes)
+    results = search.search("amazing", mode=TheTableSearchMode.Themes)
 
     assert [result.source_custom_slide_id for result in results] == [1312]
     assert results[0].matched_fields == ("theme",)
@@ -792,7 +792,7 @@ def test_themes_mode_searches_only_theme_metadata(search_environment):
 
 def test_slides_mode_searches_only_slide_content(search_environment):
     """Slides mode excludes metadata-only matches and returns matching slides."""
-    from openlp.core.common.enum import CustomSearch
+    from contrib.plugins.thetable.lib.search_mode import TheTableSearchMode
 
     manager, search, fts = search_environment
 
@@ -807,7 +807,7 @@ def test_slides_mode_searches_only_slide_content(search_environment):
         slides=({"content": "Amazing Grace"},)
     )
 
-    results = search.search("amazing grace", mode=CustomSearch.Slides)
+    results = search.search("amazing grace", mode=TheTableSearchMode.Slides)
 
     assert [result.source_custom_slide_id for result in results] == [1322]
     assert results[0].matched_fields == ()
@@ -839,7 +839,7 @@ def test_default_search_mode_preserves_combined_search(search_environment):
 
 def test_search_with_count_counts_all_matching_slide_stages(search_environment):
     """Slide counts cover all matches, not only the paginated documents."""
-    from openlp.core.common.enum import CustomSearch
+    from contrib.plugins.thetable.lib.search_mode import TheTableSearchMode
 
     manager, search, fts = search_environment
 
@@ -863,7 +863,7 @@ def test_search_with_count_counts_all_matching_slide_stages(search_environment):
         "grace",
         limit=1,
         offset=0,
-        mode=CustomSearch.Slides
+        mode=TheTableSearchMode.Slides
     )
 
     assert len(results) == 1
@@ -874,7 +874,7 @@ def test_search_with_count_counts_all_matching_slide_stages(search_environment):
 
 def test_search_with_count_titles_mode_counts_documents_only(search_environment):
     """Titles mode counts matching documents and no slide stages."""
-    from openlp.core.common.enum import CustomSearch
+    from contrib.plugins.thetable.lib.search_mode import TheTableSearchMode
 
     manager, search, fts = search_environment
 
@@ -893,7 +893,7 @@ def test_search_with_count_titles_mode_counts_documents_only(search_environment)
 
     results, document_count, slide_count = search.search_with_count(
         "amazing",
-        mode=CustomSearch.Titles
+        mode=TheTableSearchMode.Titles
     )
 
     assert len(results) == 2

@@ -1,8 +1,13 @@
 # -*- coding: utf-8 -*-
 """In-memory search library for The Table."""
 
+import json
+import logging
+import os
 import sqlite3
+import tempfile
 import threading
+import time
 
 from sqlalchemy import select
 
@@ -23,6 +28,9 @@ class TheTableVirtualLibrary:
     """
 
     BATCH_SIZE = 1000
+    SNAPSHOT_FORMAT_VERSION = 1
+    VIRTUAL_FTS_VERSION = 1
+    SNAPSHOT_METADATA_TABLE = 'thetable_virtual_snapshot_metadata'
 
     DOCUMENT_TABLE = 'thetable_virtual_document'
     SLIDE_TABLE = 'thetable_virtual_slide'
@@ -200,23 +208,55 @@ class TheTableVirtualLibrary:
 
         Only one bounded batch of source rows is held in Python at a time.
         """
+        logger = logging.getLogger(__name__)
+        copy_started = time.perf_counter()
+
+        phase_started = time.perf_counter()
         statement = select(*columns).execution_options(stream_results=True)
-        result = session.execute(statement)
+        result = session.connection().execute(statement)
+        query_seconds = time.perf_counter() - phase_started
 
         copied = 0
+        batches = 0
+        fetch_seconds = 0.0
+        transform_seconds = 0.0
+        insert_seconds = 0.0
 
         while True:
+            phase_started = time.perf_counter()
             batch = result.fetchmany(self.BATCH_SIZE)
+            fetch_seconds += time.perf_counter() - phase_started
+
             if not batch:
                 break
 
+            phase_started = time.perf_counter()
             values = [
                 transform(row) if transform else tuple(row)
                 for row in batch
             ]
+            transform_seconds += time.perf_counter() - phase_started
 
+            phase_started = time.perf_counter()
             self._connection.executemany(insert_sql, values)
+            insert_seconds += time.perf_counter() - phase_started
+
             copied += len(values)
+            batches += 1
+
+        logger.info(
+            'The Table copy profile: model=%s rows=%d batches=%d '
+            'query=%.3f s fetch=%.3f s transform=%.3f s '
+            'insert=%.3f s total=%.3f s',
+            model.__name__,
+            copied,
+            batches,
+            query_seconds,
+            fetch_seconds,
+            transform_seconds,
+            insert_seconds,
+            time.perf_counter() - copy_started
+        )
 
         return copied
 
@@ -229,6 +269,8 @@ class TheTableVirtualLibrary:
         """
         if session_factory is None:
             raise ValueError('A persistent session factory is required.')
+
+        logger = logging.getLogger(__name__)
 
         document_insert = """
             INSERT INTO thetable_virtual_document (
@@ -265,8 +307,10 @@ class TheTableVirtualLibrary:
 
         with self._lock:
             self.is_ready = False
+            hydration_started = time.perf_counter()
 
             try:
+                phase_started = time.perf_counter()
                 self._connection.execute('BEGIN')
                 self._drop_fts_triggers()
 
@@ -276,8 +320,13 @@ class TheTableVirtualLibrary:
                 self._connection.execute(
                     'DELETE FROM thetable_virtual_document'
                 )
+                logger.info(
+                    'The Table hydration timing: table reset %.3f s',
+                    time.perf_counter() - phase_started
+                )
 
                 with session_factory() as session:
+                    phase_started = time.perf_counter()
                     self.document_count = self._copy_table(
                         session,
                         TheTableDocument,
@@ -294,7 +343,12 @@ class TheTableVirtualLibrary:
                         document_insert,
                         transform=self._document_values
                     )
+                    logger.info(
+                        'The Table hydration timing: document copy %.3f s',
+                        time.perf_counter() - phase_started
+                    )
 
+                    phase_started = time.perf_counter()
                     self.slide_count = self._copy_table(
                         session,
                         TheTableSlide,
@@ -309,7 +363,12 @@ class TheTableVirtualLibrary:
                         ),
                         slide_insert
                     )
+                    logger.info(
+                        'The Table hydration timing: slide copy %.3f s',
+                        time.perf_counter() - phase_started
+                    )
 
+                phase_started = time.perf_counter()
                 self._connection.execute(
                     """
                     INSERT INTO thetable_virtual_slide_document_map (
@@ -320,16 +379,40 @@ class TheTableVirtualLibrary:
                     FROM thetable_virtual_slide
                     """
                 )
+                logger.info(
+                    'The Table hydration timing: document map %.3f s',
+                    time.perf_counter() - phase_started
+                )
 
                 if self.fts_available:
+                    phase_started = time.perf_counter()
                     self._connection.execute(
                         "INSERT INTO thetable_virtual_slide_fts("
                         "thetable_virtual_slide_fts"
                         ") VALUES ('rebuild')"
                     )
+                    logger.info(
+                        'The Table hydration timing: FTS rebuild %.3f s',
+                        time.perf_counter() - phase_started
+                    )
 
+                phase_started = time.perf_counter()
                 self._create_fts_triggers()
+                logger.info(
+                    'The Table hydration timing: trigger creation %.3f s',
+                    time.perf_counter() - phase_started
+                )
+
+                phase_started = time.perf_counter()
                 self._connection.commit()
+                logger.info(
+                    'The Table hydration timing: commit %.3f s',
+                    time.perf_counter() - phase_started
+                )
+                logger.info(
+                    'The Table hydration timing: total %.3f s',
+                    time.perf_counter() - hydration_started
+                )
 
             except Exception:
                 self._connection.rollback()
@@ -570,6 +653,429 @@ class TheTableVirtualLibrary:
             self.slide_count += len(slides) - removed_slides
 
         return document is not None
+
+    @staticmethod
+    def _read_snapshot_metadata(connection):
+        """Read snapshot metadata stored in the snapshot database."""
+        rows = connection.execute(
+            """
+            SELECT metadata_key, metadata_value
+            FROM thetable_virtual_snapshot_metadata
+            """
+        ).fetchall()
+
+        return {
+            key: json.loads(value)
+            for key, value in rows
+        }
+
+    def _validate_snapshot(
+        self,
+        connection,
+        expected_metadata=None,
+        check_fts_integrity=False
+    ):
+        """
+        Validate the snapshot schema, metadata, row counts and FTS index.
+
+        This deliberately avoids a full database integrity scan on startup.
+        """
+        required_tables = {
+            self.DOCUMENT_TABLE,
+            self.SLIDE_TABLE,
+            self.SLIDE_DOCUMENT_MAP_TABLE,
+            self.SNAPSHOT_METADATA_TABLE
+        }
+
+        existing_tables = {
+            row[0]
+            for row in connection.execute(
+                """
+                SELECT name
+                FROM sqlite_master
+                WHERE type IN ('table', 'view')
+                """
+            )
+        }
+
+        if not required_tables.issubset(existing_tables):
+            raise ValueError('Snapshot is missing required tables.')
+
+        foreign_key_errors = connection.execute(
+            'PRAGMA foreign_key_check'
+        ).fetchall()
+
+        if foreign_key_errors:
+            raise ValueError(
+                'Snapshot contains foreign-key violations: '
+                f'{len(foreign_key_errors)}.'
+            )
+
+        metadata = self._read_snapshot_metadata(connection)
+
+        if metadata.get('snapshot_format_version') != (
+            self.SNAPSHOT_FORMAT_VERSION
+        ):
+            raise ValueError('Unsupported snapshot format version.')
+
+        if metadata.get('virtual_fts_version') != (
+            self.VIRTUAL_FTS_VERSION
+        ):
+            raise ValueError('Unsupported virtual FTS version.')
+
+        if expected_metadata is not None:
+            for key, expected_value in expected_metadata.items():
+                if metadata.get(key) != expected_value:
+                    raise ValueError(
+                        f'Snapshot metadata mismatch: {key}.'
+                    )
+
+        document_count = connection.execute(
+            f'SELECT COUNT(*) FROM {self.DOCUMENT_TABLE}'
+        ).fetchone()[0]
+
+        slide_count = connection.execute(
+            f'SELECT COUNT(*) FROM {self.SLIDE_TABLE}'
+        ).fetchone()[0]
+
+        map_count = connection.execute(
+            f'SELECT COUNT(*) FROM {self.SLIDE_DOCUMENT_MAP_TABLE}'
+        ).fetchone()[0]
+
+        if document_count != metadata.get('document_count'):
+            raise ValueError('Snapshot document count mismatch.')
+
+        if slide_count != metadata.get('slide_count'):
+            raise ValueError('Snapshot slide count mismatch.')
+
+        if map_count != slide_count:
+            raise ValueError('Snapshot slide mapping count mismatch.')
+
+        invalid_mappings = connection.execute(
+            f"""
+            SELECT COUNT(*)
+            FROM (
+                SELECT s.id
+                FROM {self.SLIDE_TABLE} AS s
+                LEFT JOIN {self.SLIDE_DOCUMENT_MAP_TABLE} AS m
+                    ON m.slide_id = s.id
+                GROUP BY s.id
+                HAVING COUNT(m.slide_id) != 1
+                    OR MIN(m.document_id) != s.document_id
+                    OR MAX(m.document_id) != s.document_id
+            )
+            """
+        ).fetchone()[0]
+
+        orphaned_mappings = connection.execute(
+            f"""
+            SELECT COUNT(*)
+            FROM {self.SLIDE_DOCUMENT_MAP_TABLE} AS m
+            LEFT JOIN {self.SLIDE_TABLE} AS s
+                ON s.id = m.slide_id
+            LEFT JOIN {self.DOCUMENT_TABLE} AS d
+                ON d.id = m.document_id
+            WHERE s.id IS NULL OR d.id IS NULL
+            """
+        ).fetchone()[0]
+
+        if invalid_mappings or orphaned_mappings:
+            raise ValueError(
+                'Snapshot contains invalid slide-to-document mappings: '
+                f'{invalid_mappings} invalid slides, '
+                f'{orphaned_mappings} orphaned mappings.'
+            )
+
+        fts_available = metadata.get('fts_available')
+
+        if not isinstance(fts_available, bool):
+            raise ValueError('Invalid snapshot FTS availability metadata.')
+
+        if fts_available:
+            if self.SLIDE_FTS_TABLE not in existing_tables:
+                raise ValueError('Snapshot FTS table is missing.')
+
+            trigger_names = {
+                row[0]
+                for row in connection.execute(
+                    """
+                    SELECT name
+                    FROM sqlite_master
+                    WHERE type = 'trigger'
+                    """
+                )
+            }
+
+            required_triggers = {
+                'thetable_virtual_slide_ai',
+                'thetable_virtual_slide_ad',
+                'thetable_virtual_slide_au'
+            }
+
+            if not required_triggers.issubset(trigger_names):
+                raise ValueError('Snapshot FTS triggers are incomplete.')
+
+            # Confirm that the external-content FTS index can retrieve
+            # a known indexed row.
+            sample = connection.execute(
+                f"""
+                SELECT id, normalized_content
+                FROM {self.SLIDE_TABLE}
+                WHERE length(normalized_content) >= 3
+                LIMIT 1
+                """
+            ).fetchone()
+
+            if sample is not None:
+                sample_id, content = sample
+                pattern = f'%{content[:3]}%'
+
+                match = connection.execute(
+                    f"""
+                    SELECT rowid
+                    FROM {self.SLIDE_FTS_TABLE}
+                    WHERE rowid = ?
+                      AND normalized_content LIKE ?
+                    """,
+                    (sample_id, pattern)
+                ).fetchone()
+
+                if match is None or match[0] != sample_id:
+                    raise ValueError(
+                        'Snapshot FTS index failed its search probe.'
+                    )
+
+            if check_fts_integrity:
+                connection.execute(
+                    f"""
+                    INSERT INTO {self.SLIDE_FTS_TABLE}(
+                        {self.SLIDE_FTS_TABLE},
+                        rank
+                    )
+                    VALUES ('integrity-check', 1)
+                    """
+                )
+                connection.commit()
+
+        elif self.SLIDE_FTS_TABLE in existing_tables:
+            raise ValueError(
+                'Snapshot FTS metadata conflicts with its schema.'
+            )
+
+        return metadata
+
+    def save_snapshot(self, path, metadata):
+        """
+        Save the ready virtual library as an atomic SQLite snapshot.
+
+        The destination is replaced only after the temporary database
+        has been written and validated successfully.
+        """
+        if not path:
+            raise ValueError('A snapshot path is required.')
+
+        if not isinstance(metadata, dict):
+            raise TypeError('Snapshot metadata must be a dictionary.')
+
+        logger = logging.getLogger(__name__)
+
+        with self._lock:
+            if not self.is_ready or self._connection is None:
+                raise RuntimeError(
+                    'The virtual library must be ready before saving.'
+                )
+
+            directory = os.path.dirname(os.path.abspath(path))
+            os.makedirs(directory, exist_ok=True)
+
+            descriptor, temporary_path = tempfile.mkstemp(
+                prefix='.thetable-snapshot-',
+                suffix='.sqlite',
+                dir=directory
+            )
+            os.close(descriptor)
+
+            destination = None
+
+            try:
+                destination = sqlite3.connect(temporary_path)
+
+                self._connection.backup(destination)
+
+                snapshot_metadata = dict(metadata)
+                snapshot_metadata.update({
+                    'snapshot_format_version':
+                        self.SNAPSHOT_FORMAT_VERSION,
+                    'virtual_fts_version':
+                        self.VIRTUAL_FTS_VERSION,
+                    'fts_available': self.fts_available,
+                    'document_count': self.document_count,
+                    'slide_count': self.slide_count
+                })
+
+                destination.execute(
+                    f"""
+                    CREATE TABLE {self.SNAPSHOT_METADATA_TABLE} (
+                        metadata_key TEXT PRIMARY KEY,
+                        metadata_value TEXT NOT NULL
+                    )
+                    """
+                )
+
+                destination.executemany(
+                    f"""
+                    INSERT INTO {self.SNAPSHOT_METADATA_TABLE} (
+                        metadata_key,
+                        metadata_value
+                    )
+                    VALUES (?, ?)
+                    """,
+                    [
+                        (key, json.dumps(value))
+                        for key, value in snapshot_metadata.items()
+                    ]
+                )
+
+                destination.commit()
+                self._validate_snapshot(
+                    destination,
+                    snapshot_metadata,
+                    check_fts_integrity=True
+                )
+
+                destination.close()
+                destination = None
+
+                os.replace(temporary_path, path)
+
+                logger.info(
+                    'The Table virtual-library snapshot saved: %s '
+                    '(%d documents, %d slides).',
+                    path,
+                    self.document_count,
+                    self.slide_count
+                )
+
+            finally:
+                if destination is not None:
+                    destination.close()
+
+                if os.path.exists(temporary_path):
+                    os.remove(temporary_path)
+
+    def restore_snapshot(self, path, expected_metadata):
+        """
+        Restore a validated snapshot into a separate in-memory database.
+
+        The current connection is replaced only after the restored
+        database has passed validation.
+        """
+        if not path:
+            return False
+
+        if not isinstance(expected_metadata, dict):
+            raise TypeError(
+                'Expected snapshot metadata must be a dictionary.'
+            )
+
+        logger = logging.getLogger(__name__)
+        snapshot = None
+        restored = None
+
+        with self._lock:
+            try:
+                if not os.path.isfile(path):
+                    return False
+
+                snapshot = sqlite3.connect(path)
+                self._validate_snapshot(
+                    snapshot,
+                    expected_metadata,
+                    check_fts_integrity=True
+                )
+
+                # Finish the FTS integrity-check transaction before backup.
+                snapshot.commit()
+
+                restored = sqlite3.connect(
+                    ':memory:',
+                    check_same_thread=False
+                )
+
+                snapshot.backup(restored)
+                restored.execute('PRAGMA foreign_keys=ON')
+
+                metadata = self._validate_snapshot(
+                    restored,
+                    expected_metadata
+                )
+
+                # Snapshot metadata is not needed by search operations.
+                restored.execute(
+                    f'DROP TABLE {self.SNAPSHOT_METADATA_TABLE}'
+                )
+
+                restored.commit()
+
+                previous_connection = self._connection
+
+                # Install the validated connection. From this point,
+                # restoration has succeeded.
+                self._connection = restored
+                restored = None
+
+                self.document_count = metadata['document_count']
+                self.slide_count = metadata['slide_count']
+                self.fts_available = metadata['fts_available']
+                self.is_ready = True
+
+                # Failure to close the old connection must not turn a
+                # successful restoration into a reported failure.
+                if previous_connection is not None:
+                    try:
+                        previous_connection.close()
+                    except sqlite3.Error:
+                        logger.warning(
+                            'Could not close the previous virtual-library '
+                            'connection after snapshot restoration.',
+                            exc_info=True
+                        )
+
+                logger.info(
+                    'The Table virtual-library snapshot restored: %s '
+                    '(%d documents, %d slides).',
+                    path,
+                    self.document_count,
+                    self.slide_count
+                )
+
+                return True
+
+            except (sqlite3.Error, OSError, ValueError, TypeError):
+                logger.warning(
+                    'The Table virtual-library snapshot could not be '
+                    'restored. Hydration will be required.',
+                    exc_info=True
+                )
+                return False
+
+            finally:
+                if snapshot is not None:
+                    try:
+                        snapshot.close()
+                    except sqlite3.Error:
+                        logger.exception(
+                            'Could not close virtual-library snapshot.'
+                        )
+
+                if restored is not None:
+                    try:
+                        restored.close()
+                    except sqlite3.Error:
+                        logger.exception(
+                            'Could not close restored virtual-library '
+                            'connection.'
+                        )
 
     def close(self):
         """Release the in-memory database."""

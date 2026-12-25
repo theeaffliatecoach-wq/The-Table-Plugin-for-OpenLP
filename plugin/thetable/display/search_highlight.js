@@ -326,6 +326,13 @@
         });
     }
 
+    var activeQuery = null;
+
+    function setQuery(query) {
+        activeQuery = typeof query === "string" ? query : null;
+        return Boolean(activeQuery);
+    }
+
     function install() {
         if (
             !window.Display ||
@@ -343,7 +350,9 @@
         function wrappedSetTextSlides(slides, query) {
             original.apply(this, arguments);
 
-            if (!query || !window.Display._slidesContainer) {
+            var searchQuery = query || activeQuery;
+            activeQuery = null;
+            if (!searchQuery || !window.Display._slidesContainer) {
                 return;
             }
 
@@ -357,7 +366,7 @@
                     return;
                 }
 
-                highlight(slide, query);
+                highlight(slide, searchQuery);
             });
         }
 
@@ -369,6 +378,7 @@
 
     window[API_NAME] = {
         install: install,
+        setQuery: setQuery,
         highlight: highlight,
         normalize: normalizeQuery
     };
