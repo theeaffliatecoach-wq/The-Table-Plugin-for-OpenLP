@@ -1,0 +1,199 @@
+name: Repair macOS Release Archive
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  repair-release:
+    name: Normalize and republish macOS installer
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download the existing v1.0.1 release asset
+        run: |
+          mkdir -p "$RUNNER_TEMP/thetable-release"
+          gh release download v1.0.1 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "The-Table-Plugin-for-OpenLP-1.0.1.zip" \
+            --dir "$RUNNER_TEMP/thetable-release" \
+            --clobber
+
+      - name: Normalize and validate the packaged macOS script
+        id: archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE_ZIP="$RUNNER_TEMP/thetable-release/The-Table-Plugin-for-OpenLP-1.0.1.zip"
+          OUTPUT_ZIP="$RUNNER_TEMP/thetable-release/The-Table-Plugin-for-OpenLP-1.0.1-fixed.zip"
+
+          python3 - "$SOURCE_ZIP" "$OUTPUT_ZIP" "$RUNNER_TEMP/thetable-script-check" <<'PY'
+          import copy
+          import hashlib
+          import shutil
+          import subprocess
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          source, output, check_root = map(Path, sys.argv[1:])
+          check_root.mkdir(parents=True, exist_ok=True)
+
+          with zipfile.ZipFile(source, "r") as original:
+              entries = original.infolist()
+              targets = [
+                  item for item in entries
+                  if item.filename.replace("\\", "/").endswith("/install-macos.sh")
+              ]
+              if len(targets) != 1:
+                  raise SystemExit(
+                      f"Expected exactly one packaged install-macos.sh; found {len(targets)}"
+                  )
+
+              target_name = targets[0].filename
+              target_bytes = original.read(targets[0])
+              normalized = target_bytes.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+              if b"\r" in normalized:
+                  raise SystemExit("Line-ending normalization did not remove all CR bytes.")
+              if b"set -Eeuo pipefail\n" not in normalized:
+                  raise SystemExit("Expected Bash strict-mode declaration was not found.")
+
+              with zipfile.ZipFile(
+                  output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6,
+                  allowZip64=True
+              ) as repaired:
+                  repaired.comment = original.comment
+                  for item in entries:
+                      info = copy.copy(item)
+                      info.filename = item.filename.replace("\\", "/")
+                      info.create_system = 3
+
+                      mode = (item.external_attr >> 16) & 0o777
+                      if not mode:
+                          mode = 0o644
+                      if info.filename == target_name.replace("\\", "/"):
+                          mode |= 0o111
+                      info.external_attr = (mode << 16) | (item.external_attr & 0xFFFF)
+
+                      if item.filename == target_name:
+                          repaired.writestr(info, normalized)
+                      else:
+                          with original.open(item, "r") as reader:
+                              with repaired.open(info, "w", force_zip64=True) as writer:
+                                  shutil.copyfileobj(reader, writer, length=1024 * 1024)
+
+          with zipfile.ZipFile(output, "r") as repaired:
+              bad = repaired.testzip()
+              if bad is not None:
+                  raise SystemExit(f"ZIP CRC validation failed: {bad}")
+              names = repaired.namelist()
+              if len(names) != len(entries):
+                  raise SystemExit("ZIP entry count changed unexpectedly.")
+              if any("\\" in name for name in names):
+                  raise SystemExit("ZIP still contains a backslash path.")
+              if not any(name.endswith("/install-macos.sh") for name in names):
+                  raise SystemExit("Normalized installer is missing from the archive.")
+              fixed_info = next(
+                  item for item in repaired.infolist()
+                  if item.filename.endswith("/install-macos.sh")
+              )
+              fixed_script = repaired.read(fixed_info)
+              if b"\r" in fixed_script:
+                  raise SystemExit("Packaged installer still contains CR bytes.")
+
+              # Extract only the small script and VERSION file for a real Bash smoke test.
+              version_info = next(
+                  item for item in repaired.infolist()
+                  if item.filename.endswith("/VERSION")
+              )
+              script_dir = check_root / "The-Table"
+              script_dir.mkdir(parents=True, exist_ok=True)
+              script_path = script_dir / "install-macos.sh"
+              script_path.write_bytes(fixed_script)
+              (script_dir / "VERSION").write_bytes(repaired.read(version_info))
+
+          syntax = subprocess.run(
+              ["bash", "-n", str(script_path)],
+              text=True, capture_output=True
+          )
+          if syntax.returncode:
+              raise SystemExit(syntax.stderr or "bash -n failed.")
+
+          help_result = subprocess.run(
+              ["bash", str(script_path), "--help"],
+              cwd=script_dir, text=True, capture_output=True
+          )
+          if help_result.returncode:
+              raise SystemExit(help_result.stderr or "Installer --help failed.")
+          if "The Table for OpenLP - macOS Installer 1.0.1" not in help_result.stdout:
+              raise SystemExit("Installer help did not report version 1.0.1.")
+          if "--replace-database" not in help_result.stdout:
+              raise SystemExit("Installer help omitted --replace-database.")
+
+          digest = hashlib.sha256(output.read_bytes()).hexdigest().upper()
+          print(f"REPAIRED_SHA256={digest}")
+          print(f"Repaired archive size: {output.stat().st_size} bytes")
+          print("Packaged installer line endings, Bash syntax, and --help passed.")
+          PY
+
+          HASH="$(shasum -a 256 "$OUTPUT_ZIP" | awk '{print toupper($1)}')"
+          echo "sha256=$HASH" >> "$GITHUB_OUTPUT"
+          echo "Repaired ZIP SHA-256: $HASH"
+
+      - name: Replace the existing v1.0.1 release asset
+        run: |
+          gh release upload v1.0.1 \
+            "$RUNNER_TEMP/thetable-release/The-Table-Plugin-for-OpenLP-1.0.1-fixed.zip" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber \
+            --name "The-Table-Plugin-for-OpenLP-1.0.1.zip"
+
+      - name: Update the bootstrap checksum and push to main
+        env:
+          REPAIRED_SHA256: ${{ steps.archive.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          python3 - "$REPAIRED_SHA256" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          digest = sys.argv[1].upper()
+          if not re.fullmatch(r"[0-9A-F]{64}", digest):
+              raise SystemExit("Invalid repaired ZIP SHA-256.")
+
+          path = Path("install.sh")
+          content = path.read_text(encoding="utf-8")
+          updated, count = re.subn(
+              r'^EXPECTED_SHA256="[0-9A-Fa-f]{64}"$',
+              f'EXPECTED_SHA256="{digest}"',
+              content,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          if count != 1:
+              raise SystemExit("Could not identify exactly one bootstrap checksum.")
+          path.write_text(updated, encoding="utf-8", newline="\n")
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- install.sh
+          git commit -m "Update macOS release archive checksum"
+          git push origin HEAD:main
+
+      - name: Report release asset digest
+        run: |
+          echo "The existing v1.0.1 asset was replaced."
+          echo "SHA-256: ${{ steps.archive.outputs.sha256 }}"
+          echo "Release notes and tag were not changed."
