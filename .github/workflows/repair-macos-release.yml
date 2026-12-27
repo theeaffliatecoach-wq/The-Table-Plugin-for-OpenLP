@@ -35,12 +35,14 @@ jobs:
         run: |
           set -euo pipefail
           SOURCE_ZIP="$RUNNER_TEMP/thetable-release/The-Table-Plugin-for-OpenLP-1.0.1.zip"
-          OUTPUT_ZIP="$RUNNER_TEMP/thetable-release/The-Table-Plugin-for-OpenLP-1.0.1-fixed.zip"
+          mkdir -p "$RUNNER_TEMP/thetable-release-fixed"
+          OUTPUT_ZIP="$RUNNER_TEMP/thetable-release-fixed/The-Table-Plugin-for-OpenLP-1.0.1.zip"
 
           python3 - "$SOURCE_ZIP" "$OUTPUT_ZIP" "$RUNNER_TEMP/thetable-script-check" <<'PY'
           import copy
           import hashlib
           import shutil
+          import stat
           import subprocess
           import sys
           import zipfile
@@ -140,12 +142,18 @@ jobs:
           if "--replace-database" not in help_result.stdout:
               raise SystemExit("Installer help omitted --replace-database.")
 
-          digest = hashlib.sha256(output.read_bytes()).hexdigest().upper()
+          digest = hashlib.sha256()
+          with output.open("rb") as stream:
+              for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                  digest.update(chunk)
+          digest = digest.hexdigest().upper()
           print(f"REPAIRED_SHA256={digest}")
           print(f"Repaired archive size: {output.stat().st_size} bytes")
           print("Packaged installer line endings, Bash syntax, and --help passed.")
           PY
 
+          SOURCE_HASH="$(shasum -a 256 "$SOURCE_ZIP" | awk '{print toupper($1)}')"
+          [[ "$SOURCE_HASH" == "4583F64E576987C584510DA1E449AA99705A33DFE61DC1B74C779ED12B1386A4" ]]
           HASH="$(shasum -a 256 "$OUTPUT_ZIP" | awk '{print toupper($1)}')"
           echo "sha256=$HASH" >> "$GITHUB_OUTPUT"
           echo "Repaired ZIP SHA-256: $HASH"
@@ -153,10 +161,9 @@ jobs:
       - name: Replace the existing v1.0.1 release asset
         run: |
           gh release upload v1.0.1 \
-            "$RUNNER_TEMP/thetable-release/The-Table-Plugin-for-OpenLP-1.0.1-fixed.zip" \
+            "$RUNNER_TEMP/thetable-release-fixed/The-Table-Plugin-for-OpenLP-1.0.1.zip" \
             --repo "$GITHUB_REPOSITORY" \
-            --clobber \
-            --name "The-Table-Plugin-for-OpenLP-1.0.1.zip"
+            --clobber
 
       - name: Update the bootstrap checksum and push to main
         env:
