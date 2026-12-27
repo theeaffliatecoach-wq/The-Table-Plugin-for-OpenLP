@@ -65,6 +65,8 @@ jobs:
               target_name = targets[0].filename
               target_bytes = original.read(targets[0])
               normalized = target_bytes.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+              if normalized == target_bytes:
+                  raise SystemExit("The packaged installer has no CR line endings to repair.")
               if b"\r" in normalized:
                   raise SystemExit("Line-ending normalization did not remove all CR bytes.")
               if b"set -Eeuo pipefail\n" not in normalized:
@@ -80,14 +82,20 @@ jobs:
                       info.filename = item.filename.replace("\\", "/")
                       info.create_system = 3
 
-                      mode = (item.external_attr >> 16) & 0o777
+                      unix_mode = (item.external_attr >> 16) & 0xFFFF
+                      file_type = unix_mode & 0o170000
+                      mode = unix_mode & 0o777
+                      if not file_type:
+                          file_type = stat.S_IFDIR if item.is_dir() else stat.S_IFREG
                       if not mode:
-                          mode = 0o644
+                          mode = 0o755 if item.is_dir() else 0o644
                       if info.filename == target_name.replace("\\", "/"):
                           mode |= 0o111
-                      info.external_attr = (mode << 16) | (item.external_attr & 0xFFFF)
+                      info.external_attr = ((file_type | mode) << 16) | (item.external_attr & 0xFFFF)
 
-                      if item.filename == target_name:
+                      if item.is_dir():
+                          repaired.writestr(info, b"")
+                      elif item.filename == target_name:
                           repaired.writestr(info, normalized)
                       else:
                           with original.open(item, "r") as reader:
