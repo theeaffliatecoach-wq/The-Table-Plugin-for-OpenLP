@@ -1,6 +1,6 @@
-# The Table for OpenLP --- Windows Installation Guide
+﻿# The Table for OpenLP --- Windows Installation Guide
 
-**Installer version:** 1.0.0\
+**Installer version:** 1.0.1\
 **Platform:** Windows\
 **Runtime-verified OpenLP version:** 3.1.7 (source checkout)
 
@@ -405,7 +405,7 @@ investigate the validation error before attempting replacement.
 
 ## 13. Release information
 
-**The Table for OpenLP --- Windows Installer 1.0.0**
+**The Table for OpenLP --- Windows Installer 1.0.1**
 
 Runtime verification for this release has been performed against an OpenLP 3.1.7 source checkout. Other
 OpenLP versions have not been established as supported by the installer.

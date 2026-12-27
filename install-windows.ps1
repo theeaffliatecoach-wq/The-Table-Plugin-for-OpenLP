@@ -21,7 +21,7 @@ $Options = @{
     DataDir = $null
     Yes = $false
     ReplaceDatabase = $false
-    Interactive = ($args.Count -eq 0)
+    Interactive = $true
 }
 
 for ($i = 0; $i -lt $args.Count; $i++) {
@@ -67,6 +67,10 @@ for ($i = 0; $i -lt $args.Count; $i++) {
             exit 2
         }
     }
+}
+
+if ($Options.Yes) {
+    $Options.Interactive = $false
 }
 
 if ($Options.Help) {
@@ -121,6 +125,7 @@ function Resolve-OpenLPDataDirectory {
         [bool]$Unattended
     )
 
+    # An explicitly supplied directory always takes precedence.
     if (-not [string]::IsNullOrWhiteSpace($ExplicitPath)) {
         try {
             $resolved = [System.IO.Path]::GetFullPath($ExplicitPath)
@@ -136,10 +141,21 @@ function Resolve-OpenLPDataDirectory {
         return $resolved
     }
 
-    if ($Unattended) {
-        throw "OpenLP data directory could not be selected safely. Specify it with --data-dir PATH."
+    # Try OpenLP's standard Windows data directory.
+    $defaultDataDir = Join-Path $env:APPDATA 'openlp\data'
+
+    if (Test-OpenLPDataDirectory -Path $defaultDataDir) {
+        $resolved = [System.IO.Path]::GetFullPath($defaultDataDir)
+        Write-Host "Detected OpenLP data directory: $resolved" -ForegroundColor Green
+        return $resolved
     }
 
+    # Do not guess if automatic detection fails.
+    if ($Unattended) {
+        throw "OpenLP data directory could not be detected safely. Specify it with --data-dir PATH."
+    }
+
+    # Interactive fallback.
     while ($true) {
         $enteredPath = Read-Host "Enter the OpenLP data directory"
 
@@ -565,20 +581,23 @@ function Install-TheTableDatabase {
         }
     }
 
-    if ($destinationExists) {
+    if ($destinationExists -and -not $ReplaceDatabase) {
         if (-not (Test-TheTableDatabase -DatabasePath $DestinationDatabase)) {
-            throw "Existing database is invalid or incompatible. It will not be replaced automatically: $DestinationDatabase"
+            throw (
+                "Existing database is invalid or incompatible. " +
+                "Explicit replacement authorisation is required: $DestinationDatabase"
+            )
         }
 
-        if (-not $ReplaceDatabase) {
-            Write-Host "Existing compatible database preserved: $DestinationDatabase"
+        Write-Host "Existing compatible database preserved: $DestinationDatabase"
 
-            return [pscustomobject]@{
-                Installed  = $false
-                Preserved  = $true
-                BackupPath = $null
-                Path       = $DestinationDatabase
-            }
+        return [pscustomobject]@{
+            Installed   = $false
+            Preserved   = $true
+            CreatedNew  = $false
+            BackupPath  = $null
+            RollbackPath = $null
+            Path        = $DestinationDatabase
         }
     }
 
@@ -614,30 +633,23 @@ function Install-TheTableDatabase {
             throw "Installed database failed post-installation validation."
         }
 
-        if ($originalMoved -and (Test-Path -LiteralPath $rollbackDatabase -PathType Leaf)) {
-            try {
-                Remove-Item -LiteralPath $rollbackDatabase -Force -ErrorAction Stop
-            }
-            catch {
-                Write-Warning (
-                    "Database was installed and validated, but temporary rollback-file cleanup failed. " +
-                    "The leftover file is: $rollbackDatabase. " +
-                    "The verified database backup remains available."
-                )
-            }
-        }
-
         if ($backupResult) {
             Write-Host "Previous database backup retained: $($backupResult.BackupPath)"
         }
 
-        Write-Host "Database installation completed: $DestinationDatabase"
+        if ($originalMoved) {
+            Write-Host "Original database retained temporarily for transaction rollback: $rollbackDatabase"
+        }
+
+        Write-Host "Database installation completed and validated: $DestinationDatabase"
 
         return [pscustomobject]@{
-            Installed  = $true
-            Preserved  = $false
-            BackupPath = if ($backupResult) { $backupResult.BackupPath } else { $null }
-            Path       = $DestinationDatabase
+            Installed    = $true
+            Preserved    = $false
+            CreatedNew   = (-not $destinationExists)
+            BackupPath   = if ($backupResult) { $backupResult.BackupPath } else { $null }
+            RollbackPath = if ($originalMoved) { $rollbackDatabase } else { $null }
+            Path         = $DestinationDatabase
         }
     }
     catch {
@@ -653,7 +665,13 @@ function Install-TheTableDatabase {
                 Write-Host "Original database restored."
             }
             catch {
-                throw "CRITICAL: Database installation failed and automatic restoration failed. Original database remains at: $rollbackDatabase. Verified backup: $($backupResult.BackupPath). Installation error: $($installationError.Exception.Message). Restoration error: $($_.Exception.Message)"
+                throw (
+                    "CRITICAL: Database installation failed and automatic restoration failed. " +
+                    "Original database remains at: $rollbackDatabase. " +
+                    "Verified backup: $($backupResult.BackupPath). " +
+                    "Installation error: $($installationError.Exception.Message). " +
+                    "Restoration error: $($_.Exception.Message)"
+                )
             }
         }
 
@@ -665,6 +683,7 @@ function Install-TheTableDatabase {
         }
     }
 }
+
 function Test-StagedPluginPackage {
     param(
         [string]$PluginRoot
@@ -961,19 +980,66 @@ if (-not (Test-TheTableDatabase -DatabasePath $releaseDatabase)) {
 
 $installedDatabase = Join-Path $ResolvedDataDir "thetable\thetable.sqlite"
 
-if (Test-Path -LiteralPath $installedDatabase -PathType Leaf) {
-    if (-not (Test-TheTableDatabase -DatabasePath $installedDatabase)) {
-        [Console]::Error.WriteLine("The existing database is invalid. Installation aborted.")
-        exit 1
+if (Test-Path -LiteralPath $installedDatabase -PathType Container) {
+    throw "The database destination exists as a directory: $installedDatabase"
+}
+
+$existingDatabaseExists = Test-Path -LiteralPath $installedDatabase -PathType Leaf
+$existingDatabaseCompatible = $false
+$allowDatabaseReplace = [bool]$Options.ReplaceDatabase
+
+if ($existingDatabaseExists) {
+    try {
+        $existingDatabaseCompatible = Test-TheTableDatabase -DatabasePath $installedDatabase
+    }
+    catch {
+        $existingDatabaseCompatible = $false
     }
 
-    Write-Host "Existing database is compatible and will be preserved by default."
+    if ($Options.ReplaceDatabase) {
+        Write-Host "Explicit --replace-database authorization received."
+    }
+    elseif ($existingDatabaseCompatible) {
+        Write-Host "Existing compatible database will be preserved."
+    }
+    elseif ($Options.Interactive) {
+        Write-Host ""
+        Write-Warning "The existing The Table database is incompatible or invalid."
+        Write-Warning "Replacing it may discard existing The Table indexes and plugin-specific data."
+        Write-Warning "The original OpenLP custom.sqlite database will not be changed."
+        $answer = Read-Host "Replace the incompatible The Table database with the packaged database? A verified backup will be retained (y/N)"
+
+        if ($answer -notmatch '^(?i)y(es)?$') {
+            Write-Host "Installation cancelled. Existing database and plugin were not changed."
+            exit 0
+        }
+
+        $allowDatabaseReplace = $true
+    }
+    elseif ($Options.Yes) {
+        [Console]::Error.WriteLine(
+            "The existing The Table database is incompatible. --yes does not authorize database replacement. Use --replace-database or run interactively to confirm replacement."
+        )
+        exit 1
+    }
+    else {
+        [Console]::Error.WriteLine(
+            "The existing The Table database is incompatible. Run interactively to confirm replacement, or explicitly use --replace-database."
+        )
+        exit 1
+    }
 }
 else {
-    Write-Host "No existing The Table database was found."
+    Write-Host "No existing The Table database was found. The packaged database will be installed."
 }
+
 $pluginSource = Join-Path $InstallerRoot "plugin\thetable"
 $pluginDestination = Join-Path $ResolvedDataDir "contrib\plugins\thetable"
+
+if (Test-Path -LiteralPath $pluginDestination -PathType Leaf) {
+    throw "The plugin destination exists as a file; refusing to replace it."
+}
+
 $pluginExists = Test-Path -LiteralPath $pluginDestination -PathType Container
 $allowPluginReplace = $false
 
@@ -982,10 +1048,10 @@ if ($pluginExists) {
         $allowPluginReplace = $true
     }
     elseif ($Options.Interactive) {
-        $answer = Read-Host "The Table is already installed. Replace it? The existing plugin will be backed up (y/N)"
+        $answer = Read-Host "The Table plugin is already installed. Replace it? The existing plugin will be backed up (y/N)"
 
         if ($answer -notmatch '^(?i)y(es)?$') {
-            Write-Host "Installation cancelled. Existing plugin was not changed."
+            Write-Host "Installation cancelled. Existing database and plugin were not changed."
             exit 0
         }
 
@@ -993,7 +1059,7 @@ if ($pluginExists) {
     }
     else {
         [Console]::Error.WriteLine(
-            "The Table is already installed. Use --yes to authorize replacement with a backup, or run without arguments for guided confirmation."
+            "The Table plugin is already installed. Use --yes to authorize plugin replacement with a backup, or run without arguments for guided confirmation."
         )
         exit 1
     }
@@ -1003,29 +1069,36 @@ $deployment = $null
 $databaseInstallation = $null
 
 try {
-    $deployment = Deploy-TheTablePlugin `
-        -SourcePlugin $pluginSource `
-        -DestinationPath $pluginDestination `
-        -AllowReplace:$allowPluginReplace
-
-    if ($deployment.BackupPath) {
-        Write-Host "Previous plugin backup: $($deployment.BackupPath)"
-    }
-
+    # Install or preserve the database before deploying the plugin.
     $databaseArguments = @{
         ReleaseDatabase     = $releaseDatabase
         DestinationDatabase = $installedDatabase
     }
 
-    if ($Options.ReplaceDatabase) {
+    if ($allowDatabaseReplace) {
         $databaseArguments.ReplaceDatabase = $true
     }
 
     $databaseInstallation = Install-TheTableDatabase @databaseArguments
+
+    if (-not (Test-TheTableDatabase -DatabasePath $installedDatabase)) {
+        throw "The installed The Table database failed final validation."
+    }
+
+    # Deploy the plugin only after the database is ready.
+    $deployment = Deploy-TheTablePlugin `
+        -SourcePlugin $pluginSource `
+        -DestinationPath $pluginDestination `
+        -AllowReplace:$allowPluginReplace
+
+    if (-not (Test-StagedPluginPackage -PluginRoot $pluginDestination)) {
+        throw "The deployed plugin package failed final validation."
+    }
 }
 catch {
     $installationError = $_
 
+    # Restore the previous plugin, or remove the new plugin if there was no previous one.
     if ($deployment -and $deployment.Deployed) {
         try {
             Restore-TheTablePlugin -Deployment $deployment
@@ -1037,21 +1110,86 @@ catch {
         }
     }
 
+    # Roll back the database if this installation created or replaced it.
+    if ($databaseInstallation -and $databaseInstallation.Installed) {
+        try {
+            if ($databaseInstallation.RollbackPath) {
+                if (-not (Test-Path -LiteralPath $databaseInstallation.RollbackPath -PathType Leaf)) {
+                    throw "The database rollback file is missing: $($databaseInstallation.RollbackPath)"
+                }
+
+                if (Test-Path -LiteralPath $installedDatabase) {
+                    Remove-Item -LiteralPath $installedDatabase -Force -ErrorAction Stop
+                }
+
+                [System.IO.File]::Move(
+                    [string]$databaseInstallation.RollbackPath,
+                    $installedDatabase
+                )
+
+                Write-Host "Previous database restored."
+            }
+            elseif ($databaseInstallation.CreatedNew) {
+                if (Test-Path -LiteralPath $installedDatabase) {
+                    Remove-Item -LiteralPath $installedDatabase -Force -ErrorAction Stop
+                }
+
+                Write-Host "Newly installed database removed during rollback."
+            }
+            else {
+                throw "Database rollback information is incomplete."
+            }
+        }
+        catch {
+            [Console]::Error.WriteLine(
+                "CRITICAL: Database rollback failed: $($_.Exception.Message)"
+            )
+
+            if ($databaseInstallation.BackupPath) {
+                [Console]::Error.WriteLine(
+                    "Verified database backup remains at: $($databaseInstallation.BackupPath)"
+                )
+            }
+
+            if ($databaseInstallation.RollbackPath) {
+                [Console]::Error.WriteLine(
+                    "Database rollback file: $($databaseInstallation.RollbackPath)"
+                )
+            }
+        }
+    }
+
     [Console]::Error.WriteLine(
         "Installation failed: $($installationError.Exception.Message)"
     )
     exit 1
 }
 
+# Both components have passed validation. The temporary rollback file is no longer needed.
+if ($databaseInstallation.RollbackPath -and
+    (Test-Path -LiteralPath $databaseInstallation.RollbackPath -PathType Leaf)) {
+    try {
+        Remove-Item -LiteralPath $databaseInstallation.RollbackPath -Force -ErrorAction Stop
+        Write-Host "Temporary database rollback file removed."
+    }
+    catch {
+        Write-Warning "Could not remove the temporary database rollback file: $($databaseInstallation.RollbackPath)"
+    }
+}
+
 if ($databaseInstallation.Installed) {
     Write-Host "Database installed and validated: $($databaseInstallation.Path)"
 }
 elseif ($databaseInstallation.Preserved) {
-    Write-Host "Existing database preserved: $($databaseInstallation.Path)"
+    Write-Host "Existing compatible database preserved: $($databaseInstallation.Path)"
 }
 
 if ($databaseInstallation.BackupPath) {
     Write-Host "Verified database backup retained: $($databaseInstallation.BackupPath)"
+}
+
+if ($deployment.BackupPath) {
+    Write-Host "Previous plugin backup retained: $($deployment.BackupPath)"
 }
 
 if ($Options.Interactive) {
@@ -1064,23 +1202,5 @@ else {
 Write-Host "Version: $InstallerVersion"
 Write-Host "Data directory: $ResolvedDataDir"
 Write-Host "Unattended: $($Options.Yes)"
-Write-Host "Replace database: $($Options.ReplaceDatabase)"
+Write-Host "Replace database authorized: $allowDatabaseReplace"
 Write-Host "Interactive: $($Options.Interactive)"
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
