@@ -18,7 +18,19 @@ try {
     $ZipPath = Join-Path $Stage "The-Table-Plugin.zip"
 
     Write-Host "Downloading official release..."
-    Invoke-WebRequest -Uri $ReleaseUrl -OutFile $ZipPath -UseBasicParsing
+    $CurlExe = (Get-Command curl.exe -ErrorAction Stop).Source
+
+    & $CurlExe --fail --location --silent --show-error `
+        --retry 5 --retry-all-errors --retry-delay 3 `
+        --connect-timeout 30 `
+        --output $ZipPath `
+        $ReleaseUrl
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Release download failed (curl exit code $LASTEXITCODE)."
+    }
+
+    Write-Host "Download completed." -ForegroundColor Green
 
     Write-Host "Verifying release checksum..."
     $ActualSha256 = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash
