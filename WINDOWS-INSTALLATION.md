@@ -104,6 +104,24 @@ proceeding.
 
 ## 5. Installation
 
+### Quick installation (bootstrap)
+
+The Windows bootstrap downloads the official v1.0.1 release package,
+verifies its SHA-256 checksum, validates the package structure, and
+starts the Windows installation engine.
+
+Open PowerShell and run:
+
+```powershell
+irm https://raw.githubusercontent.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/main/install.ps1 | iex
+```
+
+The bootstrap starts the guided installation flow.
+
+For manual installation, advanced command-line options, or offline
+installation, download and extract the release package and use the
+installation instructions below.
+
 Extract the release package and open PowerShell in the extracted
 directory.
 

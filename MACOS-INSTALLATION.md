@@ -47,6 +47,27 @@ The-Table/
 Keep the directory structure intact. The installer expects the plugin, database, version file, and checksum manifest at these locations.
 ## 4. Installation
 
+### Quick installation (bootstrap)
+
+The macOS bootstrap downloads the official v1.0.1 release package,
+verifies its SHA-256 checksum, validates the package structure, and
+starts the macOS installation engine.
+
+Open Terminal and run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/main/install.sh | bash
+```
+
+To display the available installation options:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/main/install.sh | bash -s -- --help
+```
+
+For manual installation, offline installation, or direct control over
+the extracted release package, use the installation instructions below.
+
 ### Step 1 — Extract the release package
 
 Extract the release archive. Open Terminal and change into the extracted `The-Table` directory:
