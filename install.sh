@@ -35,7 +35,8 @@ curl --fail --location --silent --show-error \
     --output "$ZIP_PATH"
 
 printf 'Verifying release checksum...\n'
-ACTUAL_SHA256="$(shasum -a 256 "$ZIP_PATH" | awk '{print $1}')"
+ACTUAL_SHA256="$(shasum -a 256 "$ZIP_PATH" | awk '{print tolower($1)}')"
+EXPECTED_SHA256="$(printf '%s' "$EXPECTED_SHA256" | tr '[:upper:]' '[:lower:]')"
 
 if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
     fail "Release ZIP checksum verification failed. The installer will not run."
