@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 RELEASE_VERSION="1.0.1"
 RELEASE_URL="https://github.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/releases/download/v1.0.1/The-Table-Plugin-for-OpenLP-1.0.1.zip"
-EXPECTED_SHA256="55EE676839624EBDE4895792EA9F08C909662AB3BF18A8F19C88EA2DC37B078F"
+EXPECTED_SHA256="4583F64E576987C584510DA1E449AA99705A33DFE61DC1B74C779ED12B1386A4"
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/thetable-bootstrap.XXXXXX")"
 cleanup() {
