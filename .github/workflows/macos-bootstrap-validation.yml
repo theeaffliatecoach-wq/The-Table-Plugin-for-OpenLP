@@ -1,0 +1,63 @@
+name: macOS Bootstrap Validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "install.sh"
+      - "install-macos.sh"
+      - ".github/workflows/macos-bootstrap-validation.yml"
+  pull_request:
+    paths:
+      - "install.sh"
+      - "install-macos.sh"
+      - ".github/workflows/macos-bootstrap-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  macos-bootstrap:
+    name: Validate macOS bootstrap
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Check bootstrap shell syntax
+        run: bash -n install.sh
+
+      - name: Verify required macOS utilities
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for command in curl unzip shasum; do
+            if ! command -v "$command" >/dev/null 2>&1; then
+              echo "Required command is missing: $command" >&2
+              exit 1
+            fi
+          done
+
+          echo "Required macOS utilities are available."
+
+      - name: Download and validate official release through bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          LOG_FILE="$(mktemp)"
+          trap 'rm -f "$LOG_FILE"' EXIT
+
+          bash ./install.sh --help 2>&1 | tee "$LOG_FILE"
+
+          grep -F "Checksum verified." "$LOG_FILE"
+          grep -F "Package structure verified." "$LOG_FILE"
+          grep -F "The Table for OpenLP - macOS Installer 1.0.1" "$LOG_FILE"
+          grep -F -- "--replace-database" "$LOG_FILE"
+
+          echo "macOS bootstrap validation passed."
