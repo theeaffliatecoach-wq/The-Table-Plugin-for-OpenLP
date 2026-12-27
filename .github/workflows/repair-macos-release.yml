@@ -222,6 +222,12 @@ jobs:
           git commit -m "Update macOS release archive checksum"
           git push origin HEAD:main
 
+      - name: Trigger macOS bootstrap validation
+        run: |
+          gh workflow run macos-bootstrap-validation.yml \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref main
+
       - name: Report release asset digest
         run: |
           echo "The existing v1.0.1 asset was replaced."
