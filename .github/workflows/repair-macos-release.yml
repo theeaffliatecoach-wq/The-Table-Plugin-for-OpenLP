@@ -112,14 +112,14 @@ jobs:
               if bad is not None:
                   raise SystemExit(f"ZIP CRC validation failed: {bad}")
               names = repaired.namelist()
-              expected_names = [item.filename.replace("\\\\", "/") for item in entries]
+              expected_names = [item.filename.replace("\\", "/") for item in entries]
               if names != expected_names:
                   raise SystemExit("ZIP member names or ordering changed unexpectedly.")
               original_by_name = {
-                  item.filename.replace("\\\\", "/"): item for item in entries
+                  item.filename.replace("\\", "/"): item for item in entries
               }
               for item in repaired.infolist():
-                  if item.filename == target_name.replace("\\\\", "/"):
+                  if item.filename == target_name.replace("\\", "/"):
                       continue
                   previous = original_by_name[item.filename]
                   if item.CRC != previous.CRC or item.file_size != previous.file_size:
