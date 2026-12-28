@@ -2,7 +2,7 @@ $ErrorActionPreference = "Stop"
 
 $ReleaseVersion = "1.0.1"
 $ReleaseUrl = "https://github.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/releases/download/v1.0.1/The-Table-Plugin-for-OpenLP-1.0.1.zip"
-$ExpectedSha256 = "55EE676839624EBDE4895792EA9F08C909662AB3BF18A8F19C88EA2DC37B078F"
+$ExpectedSha256 = "CFE78799598E6F3BC0CB5357E6F76AC1B4394A311D2C3357A664BBF6FAF48F0E"
 $ForwardArgs = @($args)
 
 $Stage = Join-Path $env:TEMP ("TheTableBootstrap-" + [guid]::NewGuid().ToString("N"))
