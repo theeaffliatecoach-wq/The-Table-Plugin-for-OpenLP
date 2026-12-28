@@ -1,0 +1,75 @@
+name: Windows Bootstrap Validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "install.ps1"
+      - ".github/workflows/windows-bootstrap-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-windows-bootstrap:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Parse bootstrap script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD "install.ps1"),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            throw "install.ps1 contains PowerShell syntax errors."
+          }
+          Write-Host "PowerShell syntax verified."
+
+      - name: Verify official v1.0.1 release checksum and package
+        shell: pwsh
+        run: |
+          $script = Get-Content -LiteralPath "install.ps1" -Raw
+          $match = [regex]::Match($script, '(?m)^\$ExpectedSha256\s*=\s*"([A-Fa-f0-9]{64})"\s*$')
+          if (-not $match.Success) {
+            throw "Could not read the expected SHA-256 from install.ps1."
+          }
+          $expected = $match.Groups[1].Value.ToUpperInvariant()
+          $url = "https://github.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/releases/download/v1.0.1/The-Table-Plugin-for-OpenLP-1.0.1.zip"
+          $zip = Join-Path $env:RUNNER_TEMP "The-Table-Plugin-for-OpenLP-1.0.1.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToUpperInvariant()
+          if ($actual -ne $expected) {
+            throw "Checksum mismatch. Bootstrap=$expected Release=$actual"
+          }
+          Write-Host "Official release checksum verified: $actual"
+
+          $extract = Join-Path $env:RUNNER_TEMP "thetable-release"
+          Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
+          $root = Join-Path $extract "The-Table"
+          $required = @(
+            "install-windows.ps1",
+            "VERSION",
+            "checksums\SHA256SUMS",
+            "plugin\thetable\thetableplugin.py",
+            "database\thetable.sqlite"
+          )
+          foreach ($relative in $required) {
+            $path = Join-Path $root $relative
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              throw "Required package file missing: $relative"
+            }
+          }
+          $version = (Get-Content -LiteralPath (Join-Path $root "VERSION") -Raw).Trim()
+          if ($version -ne "1.0.1") {
+            throw "Unexpected package version: $version"
+          }
+          Write-Host "Release package structure and version verified."
