@@ -241,6 +241,59 @@ jobs:
           fi
           echo "PASS: injected deployment failure restored the original plugin and database."
 
+      - name: Verify automatic data-directory discovery and permission-failure safety
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          PACKAGE="$RUNNER_TEMP/thetable-release/The-Table"
+
+          # Exercise the documented macOS OpenLP data-directory layout without
+          # passing --data-dir. HOME is isolated so no real user data is visible.
+          TEST_HOME="$RUNNER_TEMP/thetable-discovery-home"
+          DISCOVERED_DATA="$TEST_HOME/Library/Application Support/openlp/Data"
+          mkdir -p "$DISCOVERED_DATA/contrib/plugins" "$DISCOVERED_DATA/custom"
+          printf 'discovery-custom-data-must-remain-untouched\\n' > "$DISCOVERED_DATA/custom/custom.sqlite"
+          CUSTOM_HASH="$(shasum -a 256 "$DISCOVERED_DATA/custom/custom.sqlite" | awk '{print $1}')"
+
+          HOME="$TEST_HOME" bash "$PACKAGE/install-macos.sh" --yes
+
+          test -s "$DISCOVERED_DATA/contrib/plugins/thetable/thetableplugin.py"
+          cmp "$PACKAGE/database/thetable.sqlite" "$DISCOVERED_DATA/thetable/thetable.sqlite"
+          test "$(shasum -a 256 "$DISCOVERED_DATA/custom/custom.sqlite" | awk '{print $1}')" = "$CUSTOM_HASH"
+          if compgen -G "$DISCOVERED_DATA/thetable/.thetable-install.*" >/dev/null; then
+            echo "Automatic discovery left an unfinished transaction workspace." >&2
+            exit 1
+          fi
+          echo "PASS: macOS OpenLP data directory discovered from the isolated HOME; Custom Slides data unchanged."
+
+          # The plugin destination is deliberately non-writable. The installer
+          # may stage its database, but must roll that change back when plugin
+          # deployment cannot proceed.
+          PERMISSION_DATA="$RUNNER_TEMP/thetable-permission-data"
+          mkdir -p "$PERMISSION_DATA/contrib/plugins" "$PERMISSION_DATA/thetable"
+          chmod 555 "$PERMISSION_DATA/contrib/plugins"
+
+          set +e
+          bash "$PACKAGE/install-macos.sh" --data-dir "$PERMISSION_DATA" --yes \
+            >"$RUNNER_TEMP/permission-failure.log" 2>&1
+          INSTALL_STATUS=$?
+          set -e
+
+          chmod 755 "$PERMISSION_DATA/contrib/plugins"
+          if [[ "$INSTALL_STATUS" -eq 0 ]]; then
+            echo "Installer unexpectedly succeeded with a non-writable plugin destination." >&2
+            exit 1
+          fi
+          grep -F "Installation failed. Attempting rollback" "$RUNNER_TEMP/permission-failure.log"
+          test ! -e "$PERMISSION_DATA/contrib/plugins/thetable"
+          test ! -e "$PERMISSION_DATA/thetable/thetable.sqlite"
+          if compgen -G "$PERMISSION_DATA/thetable/.thetable-install.*" >/dev/null; then
+            echo "Permission failure left an unexpected transaction workspace." >&2
+            exit 1
+          fi
+          echo "PASS: unwritable plugin destination caused a safe failure and database rollback."
+
       - name: Summarize lifecycle results
         if: success()
         run: |
