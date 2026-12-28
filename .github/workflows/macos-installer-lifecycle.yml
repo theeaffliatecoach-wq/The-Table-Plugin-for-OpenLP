@@ -1,0 +1,243 @@
+name: macOS Installer Lifecycle Tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "install-macos.sh"
+      - ".github/workflows/macos-installer-lifecycle.yml"
+  pull_request:
+    paths:
+      - "install-macos.sh"
+      - ".github/workflows/macos-installer-lifecycle.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  installer-lifecycle:
+    name: Exercise v1.0.1 installer on macOS
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download and extract the official release
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          RELEASE_DIR="$RUNNER_TEMP/thetable-release"
+          mkdir -p "$RELEASE_DIR"
+
+          gh release download v1.0.1 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "The-Table-Plugin-for-OpenLP-1.0.1.zip" \
+            --dir "$RELEASE_DIR"
+
+          ZIP="$RELEASE_DIR/The-Table-Plugin-for-OpenLP-1.0.1.zip"
+          shasum -a 256 "$ZIP"
+          unzip -q "$ZIP" -d "$RELEASE_DIR"
+
+          PACKAGE="$RELEASE_DIR/The-Table"
+          test -s "$PACKAGE/install-macos.sh"
+          test -s "$PACKAGE/database/thetable.sqlite"
+          test -s "$PACKAGE/plugin/thetable/thetableplugin.py"
+          bash -n "$PACKAGE/install-macos.sh"
+          printf 'Official v1.0.1 release extracted and inspected.\n'
+
+      - name: Fresh installation and repeat-install preservation
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          PACKAGE="$RUNNER_TEMP/thetable-release/The-Table"
+          DATA="$RUNNER_TEMP/thetable-fresh-data"
+          mkdir -p "$DATA/contrib/plugins" "$DATA/custom"
+          printf 'custom-slides-must-remain-untouched\n' > "$DATA/custom/custom.sqlite"
+          CUSTOM_HASH_BEFORE="$(shasum -a 256 "$DATA/custom/custom.sqlite" | awk '{print $1}')"
+
+          bash "$PACKAGE/install-macos.sh" --data-dir "$DATA" --yes
+
+          test -s "$DATA/contrib/plugins/thetable/thetableplugin.py"
+          cmp "$PACKAGE/database/thetable.sqlite" "$DATA/thetable/thetable.sqlite"
+          test "$(shasum -a 256 "$DATA/custom/custom.sqlite" | awk '{print $1}')" = "$CUSTOM_HASH_BEFORE"
+          if compgen -G "$DATA/thetable/.thetable-install.*" >/dev/null; then
+            echo "Unexpected unfinished transaction workspace after fresh install." >&2
+            exit 1
+          fi
+          echo "PASS: fresh installation; release database deployed; Custom Slides sentinel unchanged."
+
+          python3 - "$DATA/thetable/thetable.sqlite" <<'PY'
+          import sqlite3
+          import sys
+          connection = sqlite3.connect(sys.argv[1])
+          connection.execute(
+              "UPDATE thetable_index_state SET index_version = 777 WHERE id = 1"
+          )
+          connection.commit()
+          connection.close()
+          PY
+          PRESERVED_HASH="$(shasum -a 256 "$DATA/thetable/thetable.sqlite" | awk '{print $1}')"
+
+          bash "$PACKAGE/install-macos.sh" --data-dir "$DATA" --yes
+
+          test "$(shasum -a 256 "$DATA/thetable/thetable.sqlite" | awk '{print $1}')" = "$PRESERVED_HASH"
+          test -d "$DATA/contrib/plugins/thetable"
+          compgen -G "$DATA/contrib/plugins/thetable.backup-*" >/dev/null
+          test "$(shasum -a 256 "$DATA/custom/custom.sqlite" | awk '{print $1}')" = "$CUSTOM_HASH_BEFORE"
+          echo "PASS: repeat installation preserves a compatible existing database and backs up the prior plugin."
+
+      - name: Explicit database replacement and backup verification
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          PACKAGE="$RUNNER_TEMP/thetable-release/The-Table"
+          DATA="$RUNNER_TEMP/thetable-replace-data"
+          mkdir -p "$DATA/contrib/plugins" "$DATA/custom" "$DATA/thetable"
+          cp -R "$PACKAGE/plugin/thetable" "$DATA/contrib/plugins/thetable"
+          cp "$PACKAGE/database/thetable.sqlite" "$DATA/thetable/thetable.sqlite"
+          printf 'replacement-test-custom-data\n' > "$DATA/custom/custom.sqlite"
+
+          python3 - "$DATA/thetable/thetable.sqlite" <<'PY'
+          import sqlite3
+          import sys
+          connection = sqlite3.connect(sys.argv[1])
+          connection.execute(
+              "UPDATE thetable_index_state SET index_version = 888 WHERE id = 1"
+          )
+          connection.commit()
+          connection.close()
+          PY
+          ORIGINAL_HASH="$(shasum -a 256 "$DATA/thetable/thetable.sqlite" | awk '{print $1}')"
+          CUSTOM_HASH="$(shasum -a 256 "$DATA/custom/custom.sqlite" | awk '{print $1}')"
+
+          bash "$PACKAGE/install-macos.sh" --data-dir "$DATA" --yes --replace-database
+
+          cmp "$PACKAGE/database/thetable.sqlite" "$DATA/thetable/thetable.sqlite"
+          test "$(shasum -a 256 "$DATA/custom/custom.sqlite" | awk '{print $1}')" = "$CUSTOM_HASH"
+          BACKUP_COUNT="$(find "$DATA/thetable" -maxdepth 1 -type f -name 'thetable.sqlite.backup-*' | wc -l | tr -d ' ')"
+          test "$BACKUP_COUNT" -ge 1
+          BACKUP_MATCH=0
+          for backup in "$DATA"/thetable/thetable.sqlite.backup-*; do
+            if [[ -f "$backup" ]]; then
+              HASH="$(shasum -a 256 "$backup" | awk '{print $1}')"
+              if [[ "$HASH" = "$ORIGINAL_HASH" ]]; then
+                BACKUP_MATCH=1
+              fi
+            fi
+          done
+          test "$BACKUP_MATCH" -eq 1
+          echo "PASS: explicit replacement installs the release database and retains a verified original backup."
+
+      - name: Refuse unattended incompatible database and SQLite sidecars
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          PACKAGE="$RUNNER_TEMP/thetable-release/The-Table"
+          DATA="$RUNNER_TEMP/thetable-refusal-data"
+          mkdir -p "$DATA/contrib/plugins" "$DATA/thetable"
+          cp -R "$PACKAGE/plugin/thetable" "$DATA/contrib/plugins/thetable"
+          printf 'not-a-valid-sqlite-database\n' > "$DATA/thetable/thetable.sqlite"
+          ORIGINAL_HASH="$(shasum -a 256 "$DATA/thetable/thetable.sqlite" | awk '{print $1}')"
+
+          if bash "$PACKAGE/install-macos.sh" --data-dir "$DATA" --yes >"$RUNNER_TEMP/incompatible.log" 2>&1; then
+            echo "Installer unexpectedly accepted an incompatible database without --replace-database." >&2
+            exit 1
+          fi
+          grep -F "Use --replace-database to authorise replacement" "$RUNNER_TEMP/incompatible.log"
+          test "$(shasum -a 256 "$DATA/thetable/thetable.sqlite" | awk '{print $1}')" = "$ORIGINAL_HASH"
+          test -s "$DATA/contrib/plugins/thetable/thetableplugin.py"
+          echo "PASS: unattended incompatible database is refused without changing existing data."
+
+          SIDECAR_DATA="$RUNNER_TEMP/thetable-sidecar-data"
+          mkdir -p "$SIDECAR_DATA/contrib/plugins" "$SIDECAR_DATA/thetable"
+          cp -R "$PACKAGE/plugin/thetable" "$SIDECAR_DATA/contrib/plugins/thetable"
+          cp "$PACKAGE/database/thetable.sqlite" "$SIDECAR_DATA/thetable/thetable.sqlite"
+          printf 'active-sidecar-sentinel\n' > "$SIDECAR_DATA/thetable/thetable.sqlite-wal"
+          DB_HASH="$(shasum -a 256 "$SIDECAR_DATA/thetable/thetable.sqlite" | awk '{print $1}')"
+          WAL_HASH="$(shasum -a 256 "$SIDECAR_DATA/thetable/thetable.sqlite-wal" | awk '{print $1}')"
+
+          if bash "$PACKAGE/install-macos.sh" --data-dir "$SIDECAR_DATA" --yes --replace-database >"$RUNNER_TEMP/sidecar.log" 2>&1; then
+            echo "Installer unexpectedly replaced a database with a SQLite sidecar present." >&2
+            exit 1
+          fi
+          grep -F "SQLite sidecar exists" "$RUNNER_TEMP/sidecar.log"
+          test "$(shasum -a 256 "$SIDECAR_DATA/thetable/thetable.sqlite" | awk '{print $1}')" = "$DB_HASH"
+          test "$(shasum -a 256 "$SIDECAR_DATA/thetable/thetable.sqlite-wal" | awk '{print $1}')" = "$WAL_HASH"
+          echo "PASS: database replacement is refused when a SQLite sidecar exists."
+
+      - name: Force deployment failure and verify transaction rollback
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          PACKAGE="$RUNNER_TEMP/thetable-release/The-Table"
+          DATA="$RUNNER_TEMP/thetable-rollback-data"
+          SHIM="$RUNNER_TEMP/thetable-test-shim"
+          mkdir -p "$DATA/contrib/plugins" "$DATA/thetable" "$SHIM"
+
+          cp -R "$PACKAGE/plugin/thetable" "$DATA/contrib/plugins/thetable"
+          printf 'original-plugin-must-be-restored\n' > "$DATA/contrib/plugins/thetable/rollback-sentinel.txt"
+          cp "$PACKAGE/database/thetable.sqlite" "$DATA/thetable/thetable.sqlite"
+          python3 - "$DATA/thetable/thetable.sqlite" <<'PY'
+          import sqlite3
+          import sys
+          connection = sqlite3.connect(sys.argv[1])
+          connection.execute(
+              "UPDATE thetable_index_state SET index_version = 999 WHERE id = 1"
+          )
+          connection.commit()
+          connection.close()
+          PY
+          ORIGINAL_DB_HASH="$(shasum -a 256 "$DATA/thetable/thetable.sqlite" | awk '{print $1}')"
+
+          cat > "$SHIM/mv" <<'SH'
+          #!/bin/bash
+          if [[ "$#" -eq 2 &&
+                "$1" == */.thetable-install.*/plugin &&
+                "$2" == */contrib/plugins/thetable ]]; then
+              echo "TEST INJECTION: refusing staged plugin deployment" >&2
+              exit 73
+          fi
+          exec /bin/mv "$@"
+          SH
+          chmod +x "$SHIM/mv"
+
+          set +e
+          PATH="$SHIM:$PATH" bash "$PACKAGE/install-macos.sh" \
+            --data-dir "$DATA" --yes --replace-database \
+            >"$RUNNER_TEMP/rollback.log" 2>&1
+          INSTALL_STATUS=$?
+          set -e
+
+          if [[ "$INSTALL_STATUS" -eq 0 ]]; then
+            echo "Injected deployment failure did not fail the installation." >&2
+            exit 1
+          fi
+          grep -F "TEST INJECTION: refusing staged plugin deployment" "$RUNNER_TEMP/rollback.log"
+          grep -F "Installation failed. Attempting rollback" "$RUNNER_TEMP/rollback.log"
+          test -f "$DATA/contrib/plugins/thetable/rollback-sentinel.txt"
+          grep -F "original-plugin-must-be-restored" "$DATA/contrib/plugins/thetable/rollback-sentinel.txt"
+          test "$(shasum -a 256 "$DATA/thetable/thetable.sqlite" | awk '{print $1}')" = "$ORIGINAL_DB_HASH"
+          compgen -G "$DATA/thetable/thetable.sqlite.backup-*" >/dev/null
+          if compgen -G "$DATA/thetable/.thetable-install.*" >/dev/null; then
+            echo "Unexpected recovery workspace remains after successful rollback." >&2
+            exit 1
+          fi
+          echo "PASS: injected deployment failure restored the original plugin and database."
+
+      - name: Summarize lifecycle results
+        if: success()
+        run: |
+          echo "All macOS installer lifecycle tests passed on the GitHub-hosted macOS runner."
+          echo "Tests used isolated temporary directories and synthetic fixture data."
+          echo "No user OpenLP data or release assets were modified."
