@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101a2c">
+  <meta name="description" content="Install The Table for OpenLP 3.1.7. Download version 1.0.1 and follow the guided Windows or macOS installation instructions.">
+  <meta property="og:title" content="The Table for OpenLP — Installation">
+  <meta property="og:description" content="A practical installation guide for The Table, the Custom Slides search and preview plugin for OpenLP.">
+  <title>The Table for OpenLP — Installation</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1220;
+      --panel: #121e31;
+      --panel-2: #17263c;
+      --ink: #edf3fb;
+      --muted: #a8b7ca;
+      --line: rgba(191, 211, 235, .16);
+      --blue: #8ab9ff;
+      --blue-strong: #367ee8;
+      --mint: #8ce0c0;
+      --gold: #f2cc86;
+      --radius: 20px;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(ellipse at 12% 0%, rgba(54,126,232,.18), transparent 34rem),
+        radial-gradient(ellipse at 90% 14%, rgba(66,177,145,.10), transparent 28rem),
+        var(--bg);
+      color: var(--ink);
+      line-height: 1.6;
+    }
+    a { color: var(--blue); text-underline-offset: 3px; }
+    a:hover { color: #c4dcff; }
+    .wrap { width: min(1080px, calc(100% - 40px)); margin: 0 auto; }
+    .topbar { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:22px 0; }
+    .brand { display:flex; align-items:center; gap:12px; color:var(--ink); text-decoration:none; font-weight:750; letter-spacing:-.02em; }
+    .mark { display:grid; place-items:center; width:38px; height:38px; border-radius:12px; background:linear-gradient(145deg,#78aef8,#3578db); color:#081323; font-weight:900; }
+    .nav { display:flex; flex-wrap:wrap; gap:20px; font-size:.92rem; }
+    .nav a { color:var(--muted); text-decoration:none; }
+    .nav a:hover { color:var(--ink); }
+    .hero { padding:74px 0 62px; display:grid; grid-template-columns:1.35fr .65fr; gap:46px; align-items:center; }
+    .eyebrow { display:inline-flex; align-items:center; gap:8px; color:var(--mint); font-size:.78rem; font-weight:800; letter-spacing:.12em; text-transform:uppercase; }
+    .eyebrow:before { content:""; width:22px; height:1px; background:currentColor; }
+    h1 { max-width:720px; margin:18px 0; font-size:clamp(2.8rem,7vw,5.2rem); line-height:.99; letter-spacing:-.065em; }
+    .lead { max-width:650px; color:var(--muted); font-size:1.12rem; }
+    .hero-actions { display:flex; flex-wrap:wrap; gap:12px; margin-top:30px; }
+    .button { display:inline-flex; align-items:center; justify-content:center; min-height:48px; padding:0 19px; border:1px solid var(--line); border-radius:12px; color:var(--ink); text-decoration:none; font-weight:750; transition:transform .16s ease, background .16s ease; cursor:pointer; }
+    .button:hover { transform:translateY(-2px); text-decoration:none; }
+    .button.primary { background:var(--blue); border-color:var(--blue); color:#081323; }
+    .button.primary:hover { background:#b4d2ff; }
+    .button.secondary { background:rgba(255,255,255,.035); }
+    .release-card { padding:25px; border:1px solid var(--line); border-radius:var(--radius); background:linear-gradient(160deg,rgba(27,47,73,.95),rgba(16,28,46,.95)); box-shadow:0 24px 70px rgba(0,0,0,.24); }
+    .release-card .label { color:var(--muted); font-size:.78rem; text-transform:uppercase; letter-spacing:.12em; font-weight:800; }
+    .version { margin:7px 0 0; font-size:2.6rem; letter-spacing:-.06em; font-weight:850; }
+    .release-card p { color:var(--muted); margin:8px 0 20px; }
+    .facts { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding-top:18px; border-top:1px solid var(--line); }
+    .fact strong { display:block; font-size:1rem; }
+    .fact span { color:var(--muted); font-size:.82rem; }
+    .section { padding:54px 0; border-top:1px solid var(--line); }
+    .section-head { max-width:690px; margin-bottom:28px; }
+    h2 { margin:0 0 9px; font-size:clamp(1.8rem,4vw,2.55rem); letter-spacing:-.045em; line-height:1.1; }
+    .section-head p { color:var(--muted); margin:0; }
+    .platforms { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+    .platform { padding:26px; border:1px solid var(--line); border-radius:var(--radius); background:rgba(18,30,49,.88); }
+    .platform-head { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:16px; }
+    .platform h3 { margin:0; font-size:1.35rem; letter-spacing:-.025em; }
+    .platform-tag { color:var(--mint); font-size:.76rem; font-weight:800; letter-spacing:.08em; text-transform:uppercase; }
+    .platform p { color:var(--muted); margin:0 0 18px; }
+    .steps { display:grid; gap:12px; margin:18px 0; }
+    .step { display:flex; gap:12px; align-items:flex-start; }
+    .num { flex:0 0 26px; height:26px; display:grid; place-items:center; border-radius:8px; background:rgba(138,185,255,.14); color:var(--blue); font-size:.8rem; font-weight:850; }
+    .step strong { display:block; margin-bottom:2px; }
+    .step span { display:block; color:var(--muted); font-size:.9rem; }
+    .code-wrap { position:relative; margin:16px 0; }
+    pre { overflow:auto; margin:0; padding:18px 100px 18px 16px; border:1px solid rgba(138,185,255,.2); border-radius:13px; background:#09111e; color:#d9e8ff; font: .86rem/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .copy { position:absolute; top:10px; right:10px; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:#1b2a40; color:var(--ink); font:700 .76rem inherit; cursor:pointer; }
+    .copy:focus-visible, a:focus-visible { outline:3px solid var(--gold); outline-offset:3px; }
+    .platform-links { display:flex; flex-wrap:wrap; gap:15px; margin-top:18px; font-size:.9rem; }
+    .notice { padding:19px 21px; border-left:3px solid var(--gold); border-radius:0 12px 12px 0; background:rgba(242,204,134,.08); color:#e9d8b7; }
+    .notice strong { color:#ffe2ad; }
+    .requirements { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
+    .requirement { padding:19px; border:1px solid var(--line); border-radius:15px; background:rgba(18,30,49,.62); }
+    .requirement h3 { margin:0 0 7px; font-size:1rem; }
+    .requirement p { margin:0; color:var(--muted); font-size:.91rem; }
+    .integrity { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+    .integrity article { padding:22px; border:1px solid var(--line); border-radius:16px; background:rgba(18,30,49,.65); }
+    .integrity h3 { margin:0 0 8px; font-size:1rem; }
+    .integrity p { margin:0; color:var(--muted); font-size:.9rem; }
+    .hash { display:block; margin-top:10px; color:#d9e8ff; font: .76rem/1.6 ui-monospace, monospace; overflow-wrap:anywhere; }
+    details { border-bottom:1px solid var(--line); padding:16px 0; }
+    summary { cursor:pointer; font-weight:750; }
+    details p { color:var(--muted); margin:10px 0 0; }
+    footer { padding:30px 0 45px; border-top:1px solid var(--line); color:var(--muted); font-size:.88rem; }
+    footer .foot { display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px; }
+    @media (max-width:760px) {
+      .hero { grid-template-columns:1fr; padding:52px 0 44px; gap:28px; }
+      .platforms,.integrity { grid-template-columns:1fr; }
+      .requirements { grid-template-columns:1fr; }
+      .nav { gap:12px; font-size:.82rem; }
+      .topbar { align-items:flex-start; }
+    }
+    @media (max-width:460px) {
+      .wrap { width:min(100% - 28px,1080px); }
+      .nav { max-width:145px; justify-content:flex-end; }
+      .platform { padding:20px; }
+      pre { padding-right:16px; padding-top:48px; }
+      .copy { left:10px; right:auto; }
+    }
+    @media (prefers-reduced-motion:reduce) { html { scroll-behavior:auto; } *,*:before,*:after { transition:none !important; } }
+  </style>
+</head>
+<body>
+  <header class="wrap topbar">
+    <a class="brand" href="#top" aria-label="The Table for OpenLP home">
+      <span class="mark" aria-hidden="true">T</span>
+      <span>The Table <span style="color:var(--muted);font-weight:500">for OpenLP</span></span>
+    </a>
+    <nav class="nav" aria-label="Main navigation">
+      <a href="#install">Install</a>
+      <a href="#requirements">Requirements</a>
+      <a href="#verification">Verification</a>
+      <a href="https://github.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP">Source</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="wrap hero">
+      <div>
+        <span class="eyebrow">OpenLP plugin · Release 1.0.1</span>
+        <h1>Find your slides.<br>Keep your flow.</h1>
+        <p class="lead">The Table adds document-library search and preview functionality to OpenLP, with a dedicated search library for Custom Slides. Choose your platform below and follow the guided installation.</p>
+        <div class="hero-actions">
+          <a class="button primary" href="https://github.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/releases/tag/v1.0.1">Get The Table v1.0.1 ↗</a>
+          <a class="button secondary" href="#install">Installation instructions</a>
+        </div>
+      </div>
+      <aside class="release-card" aria-label="Release information">
+        <div class="label">Current release</div>
+        <div class="version">v1.0.1</div>
+        <p>Targets OpenLP 3.1.7. The installer package is distributed through GitHub Releases.</p>
+        <div class="facts">
+          <div class="fact"><strong>Windows</strong><span>PowerShell installer</span></div>
+          <div class="fact"><strong>macOS</strong><span>Terminal installer</span></div>
+          <div class="fact"><strong>SHA-256</strong><span>Package integrity check</span></div>
+          <div class="fact"><strong>Custom Slides</strong><span>Required and preserved</span></div>
+        </div>
+      </aside>
+    </section>
+
+    <section class="section" id="install">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Install The Table</h2>
+          <p>Use the quick installer for your operating system. The bootstrap downloads the official v1.0.1 release archive, checks its SHA-256 digest, validates the package structure, and then starts the platform installer.</p>
+        </div>
+        <div class="platforms">
+          <article class="platform">
+            <div class="platform-head"><h3>Windows</h3><span class="platform-tag">PowerShell</span></div>
+            <p>Run the command below in PowerShell. The installer guides you through selecting your OpenLP data directory.</p>
+            <div class="steps">
+              <div class="step"><span class="num">1</span><div><strong>Close OpenLP</strong><span>Make sure OpenLP is not running.</span></div></div>
+              <div class="step"><span class="num">2</span><div><strong>Open PowerShell</strong><span>Use an account that can write to your OpenLP data directory.</span></div></div>
+              <div class="step"><span class="num">3</span><div><strong>Run the installer</strong><span>Copy and run the command below.</span></div></div>
+            </div>
+            <div class="code-wrap">
+              <pre id="windows-command"><code>irm https://raw.githubusercontent.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/main/install.ps1 | iex</code></pre>
+              <button class="copy" type="button" data-copy="windows-command">Copy command</button>
+            </div>
+            <div class="platform-links">
+              <a href="https://github.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/blob/main/WINDOWS-INSTALLATION.md">Full Windows guide ↗</a>
+              <a href="https://github.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/releases/tag/v1.0.1">Release download ↗</a>
+            </div>
+          </article>
+
+          <article class="platform">
+            <div class="platform-head"><h3>macOS</h3><span class="platform-tag">Terminal</span></div>
+            <p>Run the command below in Terminal. The installer attempts to locate your OpenLP data directory automatically.</p>
+            <div class="steps">
+              <div class="step"><span class="num">1</span><div><strong>Quit OpenLP</strong><span>Make sure OpenLP is completely closed.</span></div></div>
+              <div class="step"><span class="num">2</span><div><strong>Open Terminal</strong><span>Use an account with access to the OpenLP data directory.</span></div></div>
+              <div class="step"><span class="num">3</span><div><strong>Run the installer</strong><span>Copy and run the command below.</span></div></div>
+            </div>
+            <div class="code-wrap">
+              <pre id="macos-command"><code>curl -fsSL https://raw.githubusercontent.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/main/install.sh | bash</code></pre>
+              <button class="copy" type="button" data-copy="macos-command">Copy command</button>
+            </div>
+            <div class="platform-links">
+              <a href="https://github.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/blob/main/MACOS-INSTALLATION.md">Full macOS guide ↗</a>
+              <a href="https://github.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/releases/tag/v1.0.1">Release download ↗</a>
+            </div>
+          </article>
+        </div>
+        <div class="notice" style="margin-top:20px">
+          <strong>Before you install:</strong> OpenLP must be closed, and Custom Slides must already be installed and enabled. The Table does not replace or remove Custom Slides. The installer protects existing The Table data by default; database replacement requires explicit authorization.
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="requirements">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>What you need</h2>
+          <p>Check these requirements before running the installer.</p>
+        </div>
+        <div class="requirements">
+          <article class="requirement"><h3>OpenLP 3.1.7</h3><p>This release targets OpenLP 3.1.7. Compatibility with other OpenLP versions has not been established.</p></article>
+          <article class="requirement"><h3>Custom Slides enabled</h3><p>The Table depends on OpenLP's Custom Slides functionality. Install and enable it before using The Table.</p></article>
+          <article class="requirement"><h3>Platform prerequisites</h3><p>Windows: Python 3.8+ through <code>py.exe</code>. macOS: Python 3.8+ through <code>python3</code> and <code>shasum</code>.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="verification">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Release integrity &amp; verification</h2>
+          <p>The installer verifies the downloaded release archive before installation. Automated checks have been run on GitHub-hosted platform runners.</p>
+        </div>
+        <div class="integrity">
+          <article>
+            <h3>Published release ZIP · SHA-256</h3>
+            <p>The bootstrap scripts verify the official v1.0.1 archive against this digest.</p>
+            <code class="hash">CFE78799598E6F3BC0CB5357E6F76AC1B4394A311D2C3357A664BBF6FAF48F0E</code>
+          </article>
+          <article>
+            <h3>Bundled database · SHA-256</h3>
+            <p>The database checksum is also recorded in the release package manifest.</p>
+            <code class="hash">F3800D2AFA976AC7B88445249BBFF371B55BD14EC7CB691483CCCAB2BF133287</code>
+          </article>
+        </div>
+        <div class="steps" style="margin-top:22px">
+          <div class="step"><span class="num">✓</span><div><strong>macOS installer lifecycle</strong><span>GitHub-hosted macOS tests passed for fresh install, repeat install, database preservation/replacement, backup validation, refusal cases, rollback, data-directory discovery, and Custom Slides database preservation.</span></div></div>
+          <div class="step"><span class="num">✓</span><div><strong>Windows bootstrap validation</strong><span>GitHub-hosted Windows checks passed for PowerShell syntax, official release download, SHA-256 verification, package structure, and version verification.</span></div></div>
+        </div>
+        <div class="notice" style="margin-top:20px">
+          <strong>Testing scope:</strong> Hosted CI validation is not the same as native end-user acceptance. Installation and acceptance testing on physical Windows and macOS systems running OpenLP 3.1.7 have not yet been established.
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="help">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Installation questions</h2>
+          <p>Important details before and after installation.</p>
+        </div>
+        <details><summary>Will installing The Table change my Custom Slides library?</summary><p>No. The Table uses its own database. Its installers do not replace or modify the Custom Slides database.</p></details>
+        <details><summary>Will my existing The Table search database be replaced?</summary><p>Not by default. The installer protects a compatible existing The Table database. Replacing an existing database requires an explicit option or confirmation. Read the platform guide before authorizing replacement.</p></details>
+        <details><summary>Where can I find the complete installation steps?</summary><p>Use the Windows or macOS installation guide linked in the relevant platform card. The guides include manual installation, data-directory selection, database safeguards, recovery notes, and uninstallation instructions.</p></details>
+        <details><summary>Where do I download the plugin?</summary><p>Use the official <a href="https://github.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/releases/tag/v1.0.1">v1.0.1 GitHub Release page</a>. The website does not host a second copy of the release archive.</p></details>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap foot">
+      <span>© The Table for OpenLP · Version 1.0.1</span>
+      <span><a href="https://github.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP">Source code</a> · <a href="https://github.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/releases/tag/v1.0.1">GitHub Release</a> · <a href="https://github.com/theeaffliatecoach-wq/The-Table-Plugin-for-OpenLP/blob/main/LICENSE">License</a></span>
+    </div>
+  </footer>
+
+  <script>
+    document.querySelectorAll("[data-copy]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const target = document.getElementById(button.dataset.copy);
+        const command = target ? target.innerText.trim() : "";
+        if (!command) return;
+        try {
+          await navigator.clipboard.writeText(command);
+          button.textContent = "Copied";
+        } catch {
+          const range = document.createRange();
+          range.selectNodeContents(target);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          button.textContent = "Select and copy";
+        }
+        window.setTimeout(() => { button.textContent = "Copy command"; }, 1800);
+      });
+    });
+  </script>
+</body>
+</html>
