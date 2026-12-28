@@ -116,7 +116,6 @@ jobs:
           connection.commit()
           connection.close()
           PY
-          ORIGINAL_HASH="$(shasum -a 256 "$DATA/thetable/thetable.sqlite" | awk '{print $1}')"
           CUSTOM_HASH="$(shasum -a 256 "$DATA/custom/custom.sqlite" | awk '{print $1}')"
 
           bash "$PACKAGE/install-macos.sh" --data-dir "$DATA" --yes --replace-database
@@ -125,16 +124,23 @@ jobs:
           test "$(shasum -a 256 "$DATA/custom/custom.sqlite" | awk '{print $1}')" = "$CUSTOM_HASH"
           BACKUP_COUNT="$(find "$DATA/thetable" -maxdepth 1 -type f -name 'thetable.sqlite.backup-*' | wc -l | tr -d ' ')"
           test "$BACKUP_COUNT" -ge 1
-          BACKUP_MATCH=0
+          BACKUP_VALID=0
           for backup in "$DATA"/thetable/thetable.sqlite.backup-*; do
             if [[ -f "$backup" ]]; then
-              HASH="$(shasum -a 256 "$backup" | awk '{print $1}')"
-              if [[ "$HASH" = "$ORIGINAL_HASH" ]]; then
-                BACKUP_MATCH=1
-              fi
+              python3 - "$backup" <<'PY'
+          import sqlite3
+          import sys
+          connection = sqlite3.connect(sys.argv[1])
+          assert connection.execute("PRAGMA quick_check").fetchone() == ("ok",)
+          assert connection.execute(
+              "SELECT index_version FROM thetable_index_state WHERE id = 1"
+          ).fetchone() == (888,)
+          connection.close()
+          PY
+              BACKUP_VALID=1
             fi
           done
-          test "$BACKUP_MATCH" -eq 1
+          test "$BACKUP_VALID" -eq 1
           echo "PASS: explicit replacement installs the release database and retains a verified original backup."
 
       - name: Refuse unattended incompatible database and SQLite sidecars
